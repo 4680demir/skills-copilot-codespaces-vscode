@@ -1,37 +1,73 @@
-# Compiled source #
-###################
-*.com
+```
+# Pine Script specific
+*.pine~
+
+# Compiled/Generated files
+*.pyc
 *.class
-*.dll
-*.exe
 *.o
+*.exe
+*.dll
 *.so
+*.a
+*.obj
+*.out
 
-# Packages #
-############
-# it's better to unpack these files and commit the raw source
-# git has its own built in compression methods
-*.7z
-*.dmg
-*.gz
-*.iso
-*.jar
-*.rar
-*.tar
-*.zip
+# Dependencies
+node_modules/
+venv/
+.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+target/
+.gradle/
 
-# Logs and databases #
-######################
-*.log
-*.sql
-*.sqlite
+# Build artifacts
+dist/
+build/
+coverage/
+htmlcov/
+.coverage
 
-# OS generated files #
-######################
+# Editor/IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*.tmp
+
+# System files
 .DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
 Thumbs.db
+.env
+.env.local
+*.env.*
+
+# Logs
+*.log
+
+# Compressed files
+*.zip
+*.gz
+*.tar
+*.tgz
+*.bz2
+*.xz
+*.7z
+*.rar
+*.zst
+*.lz4
+*.lzh
+*.cab
+*.arj
+*.rpm
+*.deb
+*.Z
+*.lz
+*.lzo
+*.tar.gz
+*.tar.bz2
+*.tar.xz
+*.tar.zst
+```

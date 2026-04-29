@@ -1,0 +1,507 @@
+//@version=6
+indicator('ALSA v4 — Fibonacci + WaveTrend + Divergences', overlay=false, max_bars_back=500,
+          max_labels_count=200, max_lines_count=200)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 1 · INPUT PANELİ
+// ═══════════════════════════════════════════════════════════════════════════
+
+var G_FIB = "▸ Fibonacci Ayarları  [FİYAT GRAFİĞİ]"
+show_fib  = input.bool(true, "Fibonacci Seviyelerini Göster", group=G_FIB, 
+              tooltip="Açık: Tüm Fib seviyeleri ve dolgular görünür. Kapalı: Sadece WMA/SAR kalır.")
+esat      = input.int(100,   "ESAT — Pivot Periyodu",
+              minval=10, maxval=500, group=G_FIB,
+              tooltip="100 ile başla. 50 ve 150 ile karşılaştır;\ngeçmiş swing tepelerini en temiz kesen değeri seç.")
+sar_start = input.float(0.02, "SAR Başlangıç", minval=0.001, maxval=0.1,  step=0.001, group=G_FIB)
+sar_max   = input.float(0.20, "SAR Maksimum",  minval=0.05,  maxval=0.5,  step=0.01,  group=G_FIB)
+show_wma  = input.bool(true,  "WMA 9/15 Göster",       group=G_FIB)
+show_sar  = input.bool(true,  "SAR Noktaları Göster",   group=G_FIB)
+
+col_b     = input.color(color.rgb(0,   255,   0), "B  — Swing High",  group=G_FIB)
+col_b1    = input.color(color.rgb(255,   0,   0), "B1 — %88.6",       group=G_FIB)
+col_b2    = input.color(color.rgb(0,   191, 255), "B2 — %76.4",       group=G_FIB)
+col_b3    = input.color(color.rgb(148,   0, 211), "B3 — %61.8 ★",    group=G_FIB)
+col_b4    = input.color(color.rgb(0,   191, 255), "B4 — %50.0",       group=G_FIB)
+col_t1    = input.color(color.rgb(0,   191, 255), "T1 — %38.2",       group=G_FIB)
+col_t2    = input.color(color.rgb(0,   191, 255), "T2 — %23.6",       group=G_FIB)
+col_t3    = input.color(color.rgb(255, 255,   0), "T3 — %11.4",       group=G_FIB)
+
+var G_WTO = "▸ WaveTrend Ayarları  [ALT PANEL]"
+wto_n1    = input.int(10,  "Kanal Uzunluğu (n1)",    minval=2, maxval=50,  group=G_WTO)
+wto_n2    = input.int(21,  "Ortalama Uzunluğu (n2)", minval=2, maxval=100, group=G_WTO)
+wto_ob1   = input.int( 60, "Aşırı Alım 1",  group=G_WTO)
+wto_ob2   = input.int( 53, "Aşırı Alım 2",  group=G_WTO)
+wto_os1   = input.int(-60, "Aşırı Satım 1", group=G_WTO)
+wto_os2   = input.int(-53, "Aşırı Satım 2", group=G_WTO)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 2 · DİVERJANS AYARLARI (EK)
+// ═══════════════════════════════════════════════════════════════════════════
+G_DIV = "▸ Diverjans Ayarları"
+plotBull       = input.bool(true,  'Regular Bullish', group=G_DIV, inline='Divs1')
+plotBear       = input.bool(true,  'Regular Bearish', group=G_DIV, inline='Divs1')
+plotHidBull    = input.bool(true,  'Hidden Bullish',  group=G_DIV, inline='Divs2')
+plotHidBear    = input.bool(true,  'Hidden Bearish',  group=G_DIV, inline='Divs2')
+PotAlerts      = input.bool(true,  'Potential Divs',  group=G_DIV, inline='Divs3')
+plotDivLines   = input.bool(true,  'Diverjans Çizgileri', group=G_DIV, inline='Plt1')
+plotDivLabels  = input.bool(true,  'Diverjans Etiketleri', group=G_DIV, inline='Plt1')
+plotPotentials = input.bool(true,  'Potansiyel Div Göster', group=G_DIV, inline='Plt2')
+rangeUpper     = input.int(60,  'Max Lookback', group=G_DIV)
+rangeLower     = input.int(2,   'Min Lookback', group=G_DIV, minval=2)
+maxdivs        = input.int(25,  'Max Div Göster', group=G_DIV, minval=1)
+OBOSFilt       = input.string('Off', 'OB/OS Filtre', options=['Off','On','Strict'], group=G_DIV)
+OBLev          = input.int(70, 'Aşırı Alım Seviyesi', group=G_DIV)
+OSLev          = 100 - OBLev
+bullClr        = input.color(color.lime,     'Reg Bull', group=G_DIV, inline='Clr1')
+bearClr        = input.color(color.red,      'Reg Bear', group=G_DIV, inline='Clr1')
+hidBullClr     = input.color(color.new(color.lime, 70), 'Hid Bull', group=G_DIV, inline='Clr2')
+hidBearClr     = input.color(color.new(color.red,  70), 'Hid Bear', group=G_DIV, inline='Clr2')
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 2B · YENİ SİNYAL AYARLARI
+// ═══════════════════════════════════════════════════════════════════════════
+G_NS = "▸ Yeni Sinyal Ayarları"
+
+// --- Sinyal 1: DivCross (Regular Bull Div + OS Crossover) ---
+show_divcross   = input.bool(true,  "● DivCross Sinyali Göster",      group=G_NS,
+                   tooltip="Regular Bull Diverjans onaylandıktan sonra wt1, wt2'yi aşırı satım bölgesinde yukarı keser.")
+divcross_window = input.int(10,    "  DivCross — Div Hafıza Penceresi (bar)", group=G_NS, minval=1, maxval=50,
+                   tooltip="Regular Bull Div onayından sonra kaç bar içinde crossover gerçekleşirse sinyal üretilir.")
+divcross_os_req = input.bool(true,  "  DivCross — OS Bölge Şartı",    group=G_NS,
+                   tooltip="Aktifse wt1 crossover anında wto_os2 altında olmalıdır. Kapatınca her seviyede tetiklenir.")
+divcross_clr    = input.color(color.rgb(0, 255, 128), "  DivCross Rengi", group=G_NS)
+
+// --- Sinyal 2: DivTouch (Hidden Bull Div + Temas & Dönüş) ---
+show_divtouch   = input.bool(true,  "● DivTouch Sinyali Göster",      group=G_NS,
+                   tooltip="Hidden Bull Diverjans onaylandıktan sonra wt1, wt2'ye temas edip yukarı döner.")
+divtouch_window = input.int(15,    "  DivTouch — Div Hafıza Penceresi (bar)", group=G_NS, minval=1, maxval=50,
+                   tooltip="Hidden Bull Div onayından sonra kaç bar içinde temas+dönüş gerçekleşirse sinyal üretilir.")
+divtouch_tol    = input.float(3.0, "  DivTouch — Temas Toleransı",    group=G_NS, minval=0.5, maxval=15.0, step=0.5,
+                   tooltip="wt1 ile wt2 arasındaki maksimum mesafe (WT birimi). Bu değer altına düşüp geri dönerse temas sayılır.")
+divtouch_clr    = input.color(color.rgb(0, 200, 255), "  DivTouch Rengi", group=G_NS)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 3 · FİBONACCİ HESABI
+// ═══════════════════════════════════════════════════════════════════════════
+sar_val   = ta.sar(sar_start, sar_start, sar_max)
+typical   = (high + low + close) / 3
+bull_cond = close > sar_val and close > typical
+
+ph = ta.highest(high, esat)
+pl = ta.lowest(low,   esat)
+
+B   = ta.valuewhen(bull_cond, ta.highest(ph, 1),   0)
+B1  = ta.valuewhen(bull_cond, ph*0.886 + pl*0.114, 0)
+B2  = ta.valuewhen(bull_cond, ph*0.764 + pl*0.236, 0)
+B3  = ta.valuewhen(bull_cond, ph*0.618 + pl*0.382, 0)
+B4  = ta.valuewhen(bull_cond, ph*0.500 + pl*0.500, 0)
+T1  = ta.valuewhen(bull_cond, ph*0.382 + pl*0.618, 0)
+T2  = ta.valuewhen(bull_cond, ph*0.236 + pl*0.764, 0)
+T3  = ta.valuewhen(bull_cond, ph*0.114 + pl*0.886, 0)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 4 · FİBONACCİ + WMA + SAR → FİYAT GRAFİĞİ (force_overlay=true)
+// ═══════════════════════════════════════════════════════════════════════════
+pB  = plot(B,  "B  Swing High", color=show_fib ? col_b : color.new(col_b, 100),  linewidth=2, force_overlay=true)
+pB1 = plot(B1, "B1 %88.6",     color=show_fib ? col_b1 : color.new(col_b1, 100), linewidth=2, force_overlay=true)
+pB2 = plot(B2, "B2 %76.4",     color=show_fib ? col_b2 : color.new(col_b2, 100), linewidth=1, force_overlay=true)
+pB3 = plot(B3, "B3 %61.8★",   color=show_fib ? col_b3 : color.new(col_b3, 100), linewidth=2, force_overlay=true)
+pB4 = plot(B4, "B4 %50.0",     color=show_fib ? col_b4 : color.new(col_b4, 100), linewidth=1, force_overlay=true)
+pT1 = plot(T1, "T1 %38.2",     color=show_fib ? col_t1 : color.new(col_t1, 100), linewidth=1, force_overlay=true)
+pT2 = plot(T2, "T2 %23.6",     color=show_fib ? col_t2 : color.new(col_t2, 100), linewidth=1, force_overlay=true)
+pT3 = plot(T3, "T3 %11.4",     color=show_fib ? col_t3 : color.new(col_t3, 100), linewidth=2, force_overlay=true)
+
+fib_color(_c) => show_fib ? _c : color.new(_c, 100)
+
+fill(pB,  pB1, color=fib_color(color.new(color.red,    90)))
+fill(pB1, pB2, color=fib_color(color.new(color.orange, 93)))
+fill(pB2, pB3, color=fib_color(color.new(color.aqua,   93)))
+fill(pB3, pB4, color=fib_color(color.new(color.purple, 88)))
+fill(pB4, pT1, color=fib_color(color.new(color.aqua,   93)))
+fill(pT1, pT2, color=fib_color(color.new(color.aqua,   93)))
+fill(pT2, pT3, color=fib_color(color.new(color.yellow, 92)))
+
+plot(show_wma ? ta.wma(close, 9)  : na, "WMA-9",  color=color.white,   linewidth=2, force_overlay=true)
+plot(show_wma ? ta.wma(close, 15) : na, "WMA-15", color=color.fuchsia, linewidth=2, force_overlay=true)
+plot(show_sar ? sar_val : na, "SAR", color=color.gray, style=plot.style_circles, linewidth=1, force_overlay=true)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 5 · WAVETREND HESABI (ALT PANEL)
+// ═══════════════════════════════════════════════════════════════════════════
+ap     = hlc3
+esa    = ta.ema(ap, wto_n1)
+d      = ta.ema(math.abs(ap - esa), wto_n1)
+ci     = (ap - esa) / (0.015 * d)
+wt1    = ta.ema(ci, wto_n2)
+wt2    = ta.sma(wt1, 4)
+wtdiff = wt1 - wt2
+
+// Yatay seviyeler
+hline(wto_ob1, "OB +60", color=color.new(color.red,  25), linestyle=hline.style_dashed, linewidth=1)
+hline(wto_ob2, "OB +53", color=color.new(color.red,  55), linestyle=hline.style_dashed, linewidth=1)
+hline(0,       "Sıfır",  color=color.new(color.gray, 35), linestyle=hline.style_solid,  linewidth=1)
+hline(wto_os2, "OS -53", color=color.new(color.green, 55), linestyle=hline.style_dashed, linewidth=1)
+hline(wto_os1, "OS -60", color=color.new(color.green, 25), linestyle=hline.style_dashed, linewidth=1)
+
+// WaveTrend çizimleri
+plot(wtdiff, "Histogram", color=color.new(color.white, 55), style=plot.style_histogram, linewidth=1)
+plot(wt1,    "WT1",       color=color.red,                  linewidth=2)
+plot(wt2,    "WT2",       color=color.lime,                 linewidth=2)
+
+// ── WTO Crossover Sinyalleri (Klasik + Teğet) ──────────────────────────────
+teg_tol = 5
+teg_lb  = 5
+
+os_touched       = ta.lowest(wt1, teg_lb) <= (wto_os2 + teg_tol)
+wto_buy_classic  = ta.crossover(wt1, wt2) and wt1[1] < wto_os2
+wto_buy_tangent  = ta.crossover(wt1, wt2) and os_touched and wt1[1] >= wto_os2
+wto_sell_classic = ta.crossunder(wt1, wt2) and wt1[1] > wto_ob2
+
+// Alt panel işaretleri
+plotshape(wto_buy_classic,  location=location.bottom, style=shape.circle,  color=color.lime,         size=size.tiny, title="WTO Al Klasik  [Alt]")
+plotshape(wto_sell_classic, location=location.top,    style=shape.circle,  color=color.red,          size=size.tiny, title="WTO Sat Klasik [Alt]")
+plotshape(wto_buy_tangent,  location=location.bottom, style=shape.diamond, color=color.new(color.lime,30), size=size.tiny, title="WTO Al Teğet  [Alt]")
+
+// Fiyat grafiği etiketleri (force_overlay=true)
+plotshape(wto_buy_classic,  location=location.belowbar, style=shape.labelup,
+          color=color.new(color.lime, 0), textcolor=color.black,
+          text="AL", size=size.small,
+          title="AL Klasik [Fiyat]", force_overlay=true)
+plotshape(wto_sell_classic, location=location.abovebar, style=shape.labeldown,
+          color=color.new(color.red, 0), textcolor=color.white,
+          text="SAT", size=size.small,
+          title="SAT Klasik [Fiyat]", force_overlay=true)
+plotshape(wto_buy_tangent,  location=location.belowbar, style=shape.labelup,
+          color=color.new(color.lime, 40), textcolor=color.black,
+          text="al~", size=size.tiny,
+          title="AL Teget [Fiyat]", force_overlay=true)
+
+// Aşırı bölge arkaplanı
+bgcolor(wt1 >  wto_ob1 ? color.new(color.red,  88) : wt1 <  wto_os1 ? color.new(color.green, 88) : na, title="WTO Aşırı Bölge")
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 6 · WMA 9/15 + SAR + WTO ÜÇLÜ ONAY SİNYALİ
+// ═══════════════════════════════════════════════════════════════════════════
+wma9_val  = ta.wma(close, 9)
+wma15_val = ta.wma(close, 15)
+
+wma_cross_up = ta.crossover(wma9_val,  wma15_val)
+wma_cross_dn = ta.crossunder(wma9_val, wma15_val)
+
+sar_bull = close > sar_val
+sar_bear = close < sar_val
+
+wto_bull = wt1 > wt2
+wto_bear = wt1 < wt2
+
+combo_buy  = wma_cross_up and sar_bull and wto_bull
+combo_sell = wma_cross_dn and sar_bear and wto_bear
+
+plotshape(combo_buy,  location=location.belowbar, style=shape.labelup,
+          color=color.new(color.green, 20), textcolor=color.white,
+          text="A", size=size.tiny,
+          title="WMA Al Sinyali [Fiyat]", force_overlay=true)
+
+plotshape(combo_sell, location=location.abovebar, style=shape.labeldown,
+          color=color.new(color.red, 20), textcolor=color.white,
+          text="S", size=size.tiny,
+          title="WMA Sat Sinyali [Fiyat]", force_overlay=true)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 7 · DİVERJANS (OSKARGALLARD ALGORİTMASI)
+// ═══════════════════════════════════════════════════════════════════════════
+osc_div = wt1   // Diverjans için kullanılan osilatör
+
+// Sabit pivot parametreleri
+LBR = 1
+LBL = 1
+
+// ── GLOBAL pivot array'leri
+var float[] PHPrice = array.new_float()
+var float[] PHOsc   = array.new_float()
+var int[]   PHBar   = array.new_int()
+var float[] PLPrice = array.new_float()
+var float[] PLOsc   = array.new_float()
+var int[]   PLBar   = array.new_int()
+
+// Pivot tespiti
+phFound = not na(ta.pivothigh(osc_div, LBL, LBR))
+plFound = not na(ta.pivotlow(osc_div,  LBL, LBR))
+
+PricePH = math.max(open[LBR], close[LBR])
+PricePL = math.min(open[LBR], close[LBR])
+
+if phFound and (OBOSFilt == 'Strict' ? osc_div[LBR] >= OBLev : true)
+    array.unshift(PHPrice, PricePH)
+    array.unshift(PHOsc,   osc_div[LBR])
+    array.unshift(PHBar,   bar_index - LBR)
+if array.size(PHBar) > 0 and bar_index - array.min(PHBar) > rangeUpper
+    array.pop(PHPrice)
+    array.pop(PHOsc)
+    array.pop(PHBar)
+
+if plFound and (OBOSFilt == 'Strict' ? osc_div[LBR] <= OSLev : true)
+    array.unshift(PLPrice, PricePL)
+    array.unshift(PLOsc,   osc_div[LBR])
+    array.unshift(PLBar,   bar_index - LBR)
+if array.size(PLBar) > 0 and bar_index - array.min(PLBar) > rangeUpper
+    array.pop(PLPrice)
+    array.pop(PLOsc)
+    array.pop(PLBar)
+
+// Diverjans çizgi/label array'leri
+var line[]  URegBullLines  = array.new_line()
+var line[]  UHidBullLines  = array.new_line()
+var line[]  URegBearLines  = array.new_line()
+var line[]  UHidBearLines  = array.new_line()
+var line[]  RegBullLines   = array.new_line()
+var line[]  HidBullLines   = array.new_line()
+var line[]  RegBearLines   = array.new_line()
+var line[]  HidBearLines   = array.new_line()
+var label[] URegBullLabels = array.new_label()
+var label[] UHidBullLabels = array.new_label()
+var label[] URegBearLabels = array.new_label()
+var label[] UHidBearLabels = array.new_label()
+var label[] RegBullLabels  = array.new_label()
+var label[] HidBullLabels  = array.new_label()
+var label[] RegBearLabels  = array.new_label()
+var label[] HidBearLabels  = array.new_label()
+
+// Ana diverjans fonksiyonu
+f_getDiv(_on, _type, _dir, _conf, line[] _LA, label[] _LBA) =>
+    float[] _OA = _dir == 'Bull' ? PLOsc   : PHOsc
+    float[] _PA = _dir == 'Bull' ? PLPrice : PHPrice
+    int[]   _BA = _dir == 'Bull' ? PLBar   : PHBar
+
+    color cCon  = _dir == 'Bull' ? (_type == 'Regular' ? bullClr : hidBullClr)
+                                 : (_type == 'Regular' ? bearClr : hidBearClr)
+    color cPot  = plotPotentials ? cCon : color.new(color.white, 100)
+    color lnCol = plotDivLines   ? (_conf ? cCon : cPot) : color.new(color.white, 100)
+    lnStyle     = _conf ? line.style_solid : line.style_dashed
+    color lbCol = plotDivLabels ? (_conf ? (_dir == 'Bull' ? bullClr : bearClr)
+                                         : (plotPotentials ? hidBullClr : hidBearClr)) : color.new(color.white, 100)
+    lbStyle     = _dir == 'Bull' ? label.style_label_up : label.style_label_down
+    color lbTxt = plotDivLabels ? (_conf ? color.black : (plotPotentials ? color.black : color.white)) : color.white
+    intStart    = _conf ? LBR + 1 : 1
+
+    cnt = 0
+
+    float OscEnd   = _conf ? osc_div[LBR] : osc_div
+    float PriceEnd = _conf ? (_dir == 'Bull' ? PricePL : PricePH) : close
+    int   BarEnd   = _conf ? bar_index - LBR : bar_index
+
+    if array.size(_OA) > 0
+        for i = array.size(_OA) - 1 to 0
+            float OscSt  = array.get(_OA, i)
+            float PriSt  = array.get(_PA, i)
+            int   BarSt  = array.get(_BA, i)
+            int   dLen   = BarEnd - BarSt
+
+            bool isDivg = (_conf ? (_dir == 'Bull' ? plFound : phFound) : true) and
+                 (_type == 'Regular' and _dir == 'Bull' or
+                  _type == 'Hidden'  and _dir == 'Bear'
+                  ? OscEnd > OscSt and PriceEnd < PriSt
+                  : OscEnd < OscSt and PriceEnd > PriSt) and
+                 (OBOSFilt == 'On'
+                  ? (_dir == 'Bull' ? OscEnd <= OSLev : OscEnd >= OBLev)
+                  : true)
+
+            if dLen >= rangeLower and isDivg and _on
+                noX   = true
+                slope = (OscEnd - OscSt) / (BarEnd - BarSt)
+                oscLn = OscEnd - slope
+                for x = intStart to dLen - 1
+                    if (_dir == 'Bull' and nz(osc_div[x]) < oscLn) or
+                       (_dir == 'Bear' and nz(osc_div[x]) > oscLn)
+                        noX := false
+                        break
+                    oscLn := oscLn - slope
+                if noX
+                    ln = line.new(BarSt, OscSt, BarEnd, OscEnd,
+                                   xloc.bar_index, extend.none, lnCol, lnStyle, 1)
+                    array.push(_LA, ln)
+                    if plotDivLabels
+                        lbl = label.new(BarEnd, OscEnd,
+                                          _type == 'Regular' ? 'R' : 'H',
+                                          xloc.bar_index, yloc.price,
+                                          lbCol, lbStyle, lbTxt, size.small)
+                        array.push(_LBA, lbl)
+                    cnt := cnt + 1
+    cnt
+
+// Diverjans çağrıları
+PotRBull = f_getDiv(PotAlerts and plotBull,    'Regular', 'Bull', false, URegBullLines, URegBullLabels)
+PotRBear = f_getDiv(PotAlerts and plotBear,    'Regular', 'Bear', false, URegBearLines, URegBearLabels)
+PotHBull = f_getDiv(PotAlerts and plotHidBull, 'Hidden',  'Bull', false, UHidBullLines, UHidBullLabels)
+PotHBear = f_getDiv(PotAlerts and plotHidBear, 'Hidden',  'Bear', false, UHidBearLines, UHidBearLabels)
+ConRBull = f_getDiv(plotBull,    'Regular', 'Bull', true, RegBullLines, RegBullLabels)
+ConRBear = f_getDiv(plotBear,    'Regular', 'Bear', true, RegBearLines, RegBearLabels)
+ConHBull = f_getDiv(plotHidBull, 'Hidden',  'Bull', true, HidBullLines, HidBullLabels)
+ConHBear = f_getDiv(plotHidBear, 'Hidden',  'Bear', true, HidBearLines, HidBearLabels)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 7B · YENİ SİNYAL MANTIĞI — DivCross & DivTouch
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Regular Bull Div onaylandı mı?
+var int  divcross_bar_since = 999
+var bool divcross_armed     = false
+
+if ConRBull > 0
+    divcross_bar_since := 0
+    divcross_armed     := true
+else
+    divcross_bar_since := divcross_bar_since + 1
+
+if divcross_bar_since > divcross_window
+    divcross_armed := false
+
+wt1_cross_up = ta.crossover(wt1, wt2)
+os_bolge_saglandi = divcross_os_req ? wt1[1] < wto_os2 : true
+divcross_signal = show_divcross and divcross_armed and wt1_cross_up and os_bolge_saglandi
+
+if divcross_signal
+    divcross_armed := false
+
+// Hidden Bull Div için DivTouch
+var int  divtouch_bar_since = 999
+var bool divtouch_armed     = false
+var bool divtouch_temas_var = false
+
+if ConHBull > 0
+    divtouch_bar_since := 0
+    divtouch_armed     := true
+    divtouch_temas_var := false
+else
+    divtouch_bar_since := divtouch_bar_since + 1
+
+if divtouch_bar_since > divtouch_window
+    divtouch_armed     := false
+    divtouch_temas_var := false
+
+wt_mesafe = math.abs(wt1 - wt2)
+if divtouch_armed and wt_mesafe[1] <= divtouch_tol
+    divtouch_temas_var := true
+
+wt_aciliyor = wt1 > wt2 and wt_mesafe > wt_mesafe[1]
+divtouch_signal = show_divtouch and divtouch_armed and divtouch_temas_var and wt_aciliyor
+
+if divtouch_signal
+    divtouch_armed     := false
+    divtouch_temas_var := false
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 7C · YENİ SİNYALLERİ ÇİZ
+// ═══════════════════════════════════════════════════════════════════════════
+
+// DivCross — Alt panel: elmas sembolü (diamond)
+plotshape(divcross_signal,
+          title     = "DivCross [Alt]",
+          location  = location.bottom,
+          style     = shape.diamond,
+          color     = divcross_clr,
+          size      = size.small)
+
+// DivTouch — Alt panel: üçgen sembolü
+plotshape(divtouch_signal,
+          title     = "DivTouch [Alt]",
+          location  = location.bottom,
+          style     = shape.triangleup,
+          color     = divtouch_clr,
+          size      = size.small)
+
+// DivCross — Fiyat grafiği etiketi
+plotshape(divcross_signal,
+          title       = "DivCross [Fiyat]",
+          location    = location.belowbar,
+          style       = shape.labelup,
+          color       = color.new(divcross_clr, 15),
+          textcolor   = color.black,
+          text        = "DC",
+          size        = size.small,
+          force_overlay = true)
+
+// DivTouch — Fiyat grafiği etiketi
+plotshape(divtouch_signal,
+          title       = "DivTouch [Fiyat]",
+          location    = location.belowbar,
+          style       = shape.labelup,
+          color       = color.new(divtouch_clr, 20),
+          textcolor   = color.black,
+          text        = "DT",
+          size        = size.tiny,
+          force_overlay = true)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 8 · DIVERJANS TEMIZLEME
+// ═══════════════════════════════════════════════════════════════════════════
+
+if ConRBull > 0
+    alert("Regular Bull Divergence x" + str.tostring(ConRBull), alert.freq_once_per_bar_close)
+if ConHBull > 0
+    alert("Hidden Bull Divergence x" + str.tostring(ConHBull), alert.freq_once_per_bar_close)
+if ConRBear > 0
+    alert("Regular Bear Divergence x" + str.tostring(ConRBear), alert.freq_once_per_bar_close)
+if ConHBear > 0
+    alert("Hidden Bear Divergence x" + str.tostring(ConHBear), alert.freq_once_per_bar_close)
+if PotRBull > 0
+    alert("Potential Regular Bull Divergence x" + str.tostring(PotRBull), alert.freq_once_per_bar_close)
+if PotHBull > 0
+    alert("Potential Hidden Bull Divergence x" + str.tostring(PotHBull), alert.freq_once_per_bar_close)
+if PotRBear > 0
+    alert("Potential Regular Bear Divergence x" + str.tostring(PotRBear), alert.freq_once_per_bar_close)
+if PotHBear > 0
+    alert("Potential Hidden Bear Divergence x" + str.tostring(PotHBear), alert.freq_once_per_bar_close)
+
+f_purgeUncon(line[] LA, label[] LBA) =>
+    if array.size(LA) > 0
+        firstX = line.get_x2(array.get(LA, 0))
+        if firstX <= bar_index - LBR
+            for i = array.size(LA) - 1 to 0
+                line.delete(array.get(LA, i))
+            array.clear(LA)
+    if array.size(LBA) > 0
+        firstXLabel = label.get_x(array.get(LBA, 0))
+        if firstXLabel <= bar_index - LBR
+            for i = array.size(LBA) - 1 to 0
+                label.delete(array.get(LBA, i))
+            array.clear(LBA)
+
+var int LastBar = 0
+ConfCnt = (plotBull    ? array.size(RegBullLabels) : 0) +
+          (plotBear    ? array.size(RegBearLabels) : 0) +
+          (plotHidBull ? array.size(HidBullLabels) : 0) +
+          (plotHidBear ? array.size(HidBearLabels) : 0)
+if ConfCnt > maxdivs and array.size(label.all) > 0
+    LastBar := label.get_x(array.get(label.all, array.size(label.all) - maxdivs))
+
+f_purgeCon(line[] LA, label[] LBA) =>
+    if array.size(LBA) > 0
+        firstXLabel = label.get_x(array.get(LBA, 0))
+        if firstXLabel < LastBar
+            label.delete(array.shift(LBA))
+    if array.size(LA) > 0
+        firstXLine = line.get_x2(array.get(LA, 0))
+        if firstXLine < LastBar
+            line.delete(array.shift(LA))
+
+f_purgeUncon(URegBullLines, URegBullLabels)
+f_purgeUncon(URegBearLines, URegBearLabels)
+f_purgeUncon(UHidBullLines, UHidBullLabels)
+f_purgeUncon(UHidBearLines, UHidBearLabels)
+f_purgeCon(RegBullLines, RegBullLabels)
+f_purgeCon(RegBearLines, RegBearLabels)
+f_purgeCon(HidBullLines, HidBullLabels)
+f_purgeCon(HidBearLines, HidBearLabels)
+
+// ═══════════════════════════════════════════════════════════════════════════
+// § 9 · ALARMLAR
+// ═══════════════════════════════════════════════════════════════════════════
+alertcondition(wto_buy_classic,  "ALSA: WTO Al Klasik",  "{{ticker}} — WTO kanal içi dönüş AL!")
+alertcondition(wto_sell_classic, "ALSA: WTO Sat Klasik", "{{ticker}} — WTO kanal içi dönüş SAT!")
+alertcondition(wto_buy_tangent,  "ALSA: WTO Al Teget",   "{{ticker}} — WTO teget dokunuş AL!")
+alertcondition(bull_cond and not bull_cond[1], "ALSA: SAR Yükseliş", "{{ticker}} — SAR yükseliş trendine geçti!")
+alertcondition(combo_buy,        "ALSA: WMA Al Sinyali",     "{{ticker}} — WMA9/15 + SAR + WTO üçlü onay AL!")
+alertcondition(combo_sell,       "ALSA: WMA Sat Sinyali",    "{{ticker}} — WMA9/15 + SAR + WTO üçlü onay SAT!")
+alertcondition(divcross_signal,  "ALSA: DivCross AL",        "{{ticker}} — Reg.Bull Div + OS Crossover! Güçlü dönüş.")
+alertcondition(divtouch_signal,  "ALSA: DivTouch AL",        "{{ticker}} — Hid.Bull Div + Temas&Dönüş! Trend devamı.")
