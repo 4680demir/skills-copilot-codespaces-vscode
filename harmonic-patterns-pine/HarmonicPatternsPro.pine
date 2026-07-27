@@ -92,11 +92,11 @@ addPivot(price, bar, dir, rsiAtPivot) =>
             array.push(zzBar, bar)
             array.push(zzDir, dir)
             array.push(zzRSI, rsiAtPivot)
-            if array.size(zzDir) > 8
-                array.shift(zzPrice)
-                array.shift(zzBar)
-                array.shift(zzDir)
-                array.shift(zzRSI)
+    if array.size(zzDir) > 8
+        array.shift(zzPrice)
+        array.shift(zzBar)
+        array.shift(zzDir)
+        array.shift(zzRSI)
 
 ph = ta.pivothigh(pivotLen, pivotLen)
 pl = ta.pivotlow(pivotLen, pivotLen)
