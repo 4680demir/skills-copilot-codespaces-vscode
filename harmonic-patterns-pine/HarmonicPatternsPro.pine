@@ -1,14 +1,20 @@
 //@version=5
 // =============================================================================
-// Harmonic Patterns Pro — XABCD Scanner (Gartley, Bat, Butterfly, Crab, Deep
-// Crab, Shark, Cypher, AB=CD) for stocks, indices, FX and crypto.
+// Harmonic Patterns Pro — XABCD Scanner + Risk Engine (Gartley, Bat, Butterfly,
+// Crab, Deep Crab, Shark, Cypher, AB=CD) for stocks, indices, FX and crypto.
 //
-// Method: builds a zig-zag from confirmed swing pivots, then measures the
+// Detection: builds a zig-zag from confirmed swing pivots, then measures the
 // Fibonacci ratios between the last five alternating points (X-A-B-C-D)
-// against Scott Carney's Harmonic Trading ratio tables. When a completed
-// structure at D falls within every ratio window (± a user tolerance), the
-// pattern is drawn, labeled and an alert can fire at the Potential Reversal
-// Zone (PRZ).
+// against H.M. Gartley's original ratios (1935, "Profits in the Stock
+// Market") as later formalized by Scott Carney's Harmonic Trading /
+// Potential Reversal Zone (PRZ) methodology.
+//
+// Risk layer (Carney's methodology, see README sources): every completed
+// pattern gets an invalidation-based stop-loss, two Fibonacci take-profit
+// levels off the CD leg, a computed risk/reward ratio, and an account-based
+// position-size suggestion (the classic 1%/2% risk rule). An RSI divergence
+// check (B vs D) and a volume-decline check add the confirmation layer the
+// source material stresses is required beyond the raw geometric pattern.
 //
 // Note: pivots require `Pivot Lookback` bars to their right to confirm, so
 // point D is confirmed that many bars after it actually forms — this is a
@@ -21,27 +27,40 @@ grpPivot = "Zig-Zag / Pivot Detection"
 pivotLen = input.int(5, "Pivot Lookback (left = right bars)", minval = 2, maxval = 50, group = grpPivot, tooltip = "Higher = fewer, more significant swings. Lower = more, noisier swings.")
 
 grpTol = "Pattern Validation"
-tolerance   = input.float(6.0, "Ratio Tolerance (%)", minval = 0.0, maxval = 25.0, step = 0.5, group = grpTol, tooltip = "Expands every Fibonacci ratio window by this percentage on each side. Real-world swings rarely hit ratios exactly.")
-useVolFilter = input.bool(false, "Require above-average volume at D", group = grpTol, tooltip = "Optional confirmation filter — useful on crypto pairs where volume spikes often mark real reversals.")
-volLen      = input.int(20, "Volume MA Length", minval = 5, group = grpTol)
+tolerance = input.float(6.0, "Ratio Tolerance (%)", minval = 0.0, maxval = 25.0, step = 0.5, group = grpTol, tooltip = "Expands every Fibonacci ratio window by this percentage on each side. Real-world swings rarely hit ratios exactly.")
 
 grpPatterns = "Patterns to Scan"
 showGartley   = input.bool(true, "Gartley",    group = grpPatterns)
 showBat       = input.bool(true, "Bat",        group = grpPatterns)
 showButterfly = input.bool(true, "Butterfly",  group = grpPatterns)
-showCrab      = input.bool(true, "Crab",       group = grpPatterns)
+showCrab      = input.bool(true, "Crab (Karınca)", group = grpPatterns)
 showDeepCrab  = input.bool(true, "Deep Crab",  group = grpPatterns)
-showShark     = input.bool(true, "Shark",      group = grpPatterns)
+showShark     = input.bool(true, "Shark (Şakal)",  group = grpPatterns)
 showCypher    = input.bool(true, "Cypher",     group = grpPatterns)
 showABCD      = input.bool(true, "AB=CD",      group = grpPatterns)
 
+grpConfirm = "Confirmation Filters (Carney: patterns alone are not enough)"
+useRSIDivergence = input.bool(true, "Compute RSI Divergence (B vs D)", group = grpConfirm)
+rsiLen           = input.int(14, "RSI Length", minval = 2, group = grpConfirm)
+useVolDecline    = input.bool(false, "Require Declining Volume into D", group = grpConfirm, tooltip = "Carney: volume typically fades as a harmonic completes — a decline into D is the more reliable exhaustion signal (not a volume spike).")
+volLen           = input.int(20, "Volume MA Length", minval = 5, group = grpConfirm)
+showTFWarning    = input.bool(true, "Warn if Timeframe < 4H (recommended for crypto)", group = grpConfirm)
+
+grpRisk = "Risk Management (Carney's 1%/2% Rule)"
+accountSize    = input.float(10000, "Account Size (quote currency)", minval = 0, group = grpRisk)
+riskPercent    = input.float(1.0, "Risk per Trade (%)", minval = 0.1, maxval = 10.0, step = 0.1, group = grpRisk)
+minRR          = input.float(2.0, "Minimum Acceptable Risk/Reward", minval = 0.5, step = 0.5, group = grpRisk)
+invalidPct     = input.float(3.0, "Invalidation Buffer beyond X (% of XA)", minval = 0.0, maxval = 20.0, step = 0.5, group = grpRisk, tooltip = "Stop-loss sits beyond X by this fraction of the XA leg — not on the pattern itself, on its invalidation point.")
+
 grpViz = "Visuals"
-bullColor   = input.color(color.new(color.teal, 0),   "Bullish Pattern Color", group = grpViz)
-bearColor   = input.color(color.new(color.maroon, 0), "Bearish Pattern Color", group = grpViz)
-lineWidth   = input.int(2, "Leg Line Width", minval = 1, maxval = 5, group = grpViz)
-showRatios  = input.bool(true, "Show Ratio Labels on Legs", group = grpViz)
-showPRZ     = input.bool(true, "Show PRZ Zone Box at D", group = grpViz)
-showTable   = input.bool(true, "Show Last-Signal Info Table", group = grpViz)
+bullColor      = input.color(color.new(color.teal, 0),   "Bullish Pattern Color", group = grpViz)
+bearColor      = input.color(color.new(color.maroon, 0), "Bearish Pattern Color", group = grpViz)
+lineWidth      = input.int(2, "Leg Line Width", minval = 1, maxval = 5, group = grpViz)
+showRatios     = input.bool(true, "Show Ratio Labels on Legs", group = grpViz)
+showPRZ        = input.bool(true, "Show PRZ Zone Box at D", group = grpViz)
+showSLTP       = input.bool(true, "Show Stop-Loss / Take-Profit Lines", group = grpViz)
+showTurkish    = input.bool(false, "Show Turkish Pattern Names", group = grpViz)
+showTable      = input.bool(true, "Show Last-Signal Info Table", group = grpViz)
 
 grpAlert = "Alerts"
 alertOnComplete = input.bool(true, "Fire alert() when a pattern completes at D", group = grpAlert)
@@ -50,13 +69,15 @@ alertOnComplete = input.bool(true, "Fire alert() when a pattern completes at D",
 var float[] zzPrice = array.new_float(0)
 var int[]   zzBar   = array.new_int(0)
 var int[]   zzDir   = array.new_int(0)   //  1 = swing high,  -1 = swing low
+var float[] zzRSI   = array.new_float(0) // RSI value at the pivot's own bar
 
-addPivot(price, bar, dir) =>
+addPivot(price, bar, dir, rsiAtPivot) =>
     n = array.size(zzDir)
     if n == 0
         array.push(zzPrice, price)
         array.push(zzBar, bar)
         array.push(zzDir, dir)
+        array.push(zzRSI, rsiAtPivot)
     else
         lastDir = array.get(zzDir, n - 1)
         if dir == lastDir
@@ -65,23 +86,28 @@ addPivot(price, bar, dir) =>
             if replace
                 array.set(zzPrice, n - 1, price)
                 array.set(zzBar, n - 1, bar)
+                array.set(zzRSI, n - 1, rsiAtPivot)
         else
             array.push(zzPrice, price)
             array.push(zzBar, bar)
             array.push(zzDir, dir)
+            array.push(zzRSI, rsiAtPivot)
             if array.size(zzDir) > 8
                 array.shift(zzPrice)
                 array.shift(zzBar)
                 array.shift(zzDir)
+                array.shift(zzRSI)
 
 ph = ta.pivothigh(pivotLen, pivotLen)
 pl = ta.pivotlow(pivotLen, pivotLen)
+rsiSeries = ta.rsi(close, rsiLen)
+volMA = ta.sma(volume, volLen)
 
 sizeBefore = array.size(zzDir)
 if not na(pl)
-    addPivot(pl, bar_index - pivotLen, -1)
+    addPivot(pl, bar_index - pivotLen, -1, rsiSeries[pivotLen])
 if not na(ph)
-    addPivot(ph, bar_index - pivotLen, 1)
+    addPivot(ph, bar_index - pivotLen, 1, rsiSeries[pivotLen])
 newPointAdded = array.size(zzDir) > sizeBefore
 
 // ----------------------------- RATIO HELPERS ---------------------------------
@@ -91,6 +117,21 @@ inZone(val, lo, hi) =>
     val >= loT and val <= hiT
 
 fmtPct(x) => str.tostring(x * 100, "#.#") + "%"
+fmtPrice(x) => str.tostring(x, format.mintick)
+
+turkishName(name) =>
+    result = name
+    if name == "Bat"
+        result := "Bat (Yarasa)"
+    else if name == "Butterfly"
+        result := "Kelebek (Butterfly)"
+    else if name == "Crab"
+        result := "Karınca (Crab)"
+    else if name == "Deep Crab"
+        result := "Derin Karınca (Deep Crab)"
+    else if name == "Shark"
+        result := "Şakal (Shark)"
+    result
 
 // ----------------------------- PATTERN STATE ----------------------------------
 var string lastPatternName = "—"
@@ -99,8 +140,12 @@ var float  lastPatternBar  = na
 var float  ratioAB_XA_last = na
 var float  ratioBC_AB_last = na
 var float  ratioAD_XA_last = na
-
-volMA = ta.sma(volume, volLen)
+var bool   lastDivergence  = false
+var float  lastSL          = na
+var float  lastTP1         = na
+var float  lastTP2         = na
+var float  lastRR          = na
+var float  lastPosSize     = na
 
 if newPointAdded and array.size(zzDir) >= 5
     n = array.size(zzDir)
@@ -116,6 +161,9 @@ if newPointAdded and array.size(zzDir) >= 5
     bBar = array.get(zzBar, n - 3)
     cBar = array.get(zzBar, n - 2)
     dBar = array.get(zzBar, n - 1)
+
+    bRSI = array.get(zzRSI, n - 3)
+    dRSI = array.get(zzRSI, n - 1)
 
     dirX = array.get(zzDir, n - 5)
     bullish = dirX == -1   // X is a low -> structure resolves as a bullish reversal at D
@@ -136,7 +184,7 @@ if newPointAdded and array.size(zzDir) >= 5
     r_XC_XA = validLegs ? XC / XA : na
     r_CD_XC = (validLegs and XC > 0) ? CD / XC : na
 
-    volOK = not useVolFilter or volume >= volMA
+    volOK = not useVolDecline or volume <= volMA
 
     isGartley   = showGartley   and validLegs and inZone(r_AB_XA, 0.618, 0.618) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 0.786, 0.786)
     isBat       = showBat       and validLegs and inZone(r_AB_XA, 0.382, 0.500) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 0.886, 0.886)
@@ -177,6 +225,22 @@ if newPointAdded and array.size(zzDir) >= 5
     if patternName != "" and volOK
         col = bullish ? bullColor : bearColor
         dirTxt = bullish ? "Bullish" : "Bearish"
+        displayName = showTurkish ? turkishName(patternName) : patternName
+
+        // ---- RSI divergence: compare the two same-direction swing points B and D ----
+        bullDiv = bullish and dPrice < bPrice and dRSI > bRSI
+        bearDiv = (not bullish) and dPrice > bPrice and dRSI < bRSI
+        hasDivergence = useRSIDivergence and (bullDiv or bearDiv)
+
+        // ---- risk engine: invalidation stop, Fibonacci take-profits off CD, R:R, size ----
+        slPrice  = bullish ? xPrice - XA * invalidPct / 100 : xPrice + XA * invalidPct / 100
+        riskDist = math.abs(dPrice - slPrice)
+        tp1      = bullish ? dPrice + CD * 0.382 : dPrice - CD * 0.382
+        tp2      = bullish ? dPrice + CD * 0.618 : dPrice - CD * 0.618
+        rewardDist = math.abs(tp1 - dPrice)
+        rr       = riskDist > 0 ? rewardDist / riskDist : na
+        riskAmt  = accountSize * riskPercent / 100
+        posSize  = (riskDist > 0 and accountSize > 0) ? riskAmt / riskDist : na
 
         // ---- draw the five legs ----
         line.new(xBar, xPrice, aBar, aPrice, color = col, width = lineWidth)
@@ -187,43 +251,65 @@ if newPointAdded and array.size(zzDir) >= 5
 
         // ---- point markers ----
         // X, B, D always share the same swing direction; A, C share the opposite one.
-        pointStyle  = bullish ? label.style_label_up   : label.style_label_down
-        swingStyle  = bullish ? label.style_label_down : label.style_label_up
+        pointStyle = bullish ? label.style_label_up   : label.style_label_down
+        swingStyle = bullish ? label.style_label_down : label.style_label_up
         label.new(xBar, xPrice, "X", color = color.new(color.gray, 0), style = pointStyle, textcolor = color.white, size = size.small)
         label.new(aBar, aPrice, "A", color = color.new(color.gray, 0), style = swingStyle, textcolor = color.white, size = size.small)
         label.new(bBar, bPrice, "B", color = color.new(color.gray, 0), style = pointStyle, textcolor = color.white, size = size.small)
         label.new(cBar, cPrice, "C", color = color.new(color.gray, 0), style = swingStyle, textcolor = color.white, size = size.small)
 
-        dLabelTxt = patternName + "\n" + dirTxt + (showRatios ? "\n" + keyRatioTxt : "")
+        divTxt = useRSIDivergence ? ("\nRSI Div: " + (hasDivergence ? "Yes ✓" : "No")) : ""
+        dLabelTxt = displayName + "\n" + dirTxt + (showRatios ? "\n" + keyRatioTxt : "") + divTxt
         label.new(dBar, dPrice, dLabelTxt, color = col, style = pointStyle, textcolor = color.white, size = size.normal)
 
         // ---- Potential Reversal Zone box around D ----
         if showPRZ
-            przHeight     = XA * 0.03
-            przLeftOffset = int(math.max(2, math.round((dBar - cBar) * 0.15)))
+            przHeight      = XA * 0.03
+            przLeftOffset  = int(math.max(2, math.round((dBar - cBar) * 0.15)))
             przRightOffset = int(math.max(6, math.round((dBar - cBar) * 0.6)))
             przLeft  = dBar - przLeftOffset
             przRight = dBar + przRightOffset
             box.new(przLeft, dPrice + przHeight, przRight, dPrice - przHeight, border_color = col, bgcolor = color.new(col, 85), border_width = 1)
 
+        // ---- Stop-loss / take-profit projection lines ----
+        if showSLTP
+            slRight = dBar + int(math.max(10, math.round((dBar - cBar) * 0.8)))
+            line.new(dBar, slPrice, slRight, slPrice, color = color.new(color.red, 20), width = 1, style = line.style_dashed)
+            label.new(slRight, slPrice, "SL " + fmtPrice(slPrice), color = color.new(color.red, 20), style = label.style_label_left, textcolor = color.white, size = size.tiny)
+            line.new(dBar, tp1, slRight, tp1, color = color.new(color.lime, 20), width = 1, style = line.style_dashed)
+            label.new(slRight, tp1, "TP1 " + fmtPrice(tp1), color = color.new(color.lime, 20), style = label.style_label_left, textcolor = color.black, size = size.tiny)
+            line.new(dBar, tp2, slRight, tp2, color = color.new(color.green, 20), width = 1, style = line.style_dashed)
+            label.new(slRight, tp2, "TP2 " + fmtPrice(tp2), color = color.new(color.green, 20), style = label.style_label_left, textcolor = color.white, size = size.tiny)
+
         // ---- state for info table ----
-        lastPatternName := patternName
+        lastPatternName := displayName
         lastPatternDir  := dirTxt
         lastPatternBar  := bar_index
         ratioAB_XA_last := r_AB_XA
         ratioBC_AB_last := r_BC_AB
         ratioAD_XA_last := r_AD_XA
+        lastDivergence  := hasDivergence
+        lastSL          := slPrice
+        lastTP1         := tp1
+        lastTP2         := tp2
+        lastRR          := rr
+        lastPosSize     := posSize
 
         // ---- alert ----
         if alertOnComplete
-            alert(patternName + " " + dirTxt + " harmonic pattern completed at D on " + syminfo.ticker + " (" + timeframe.period + ")", alert.freq_once_per_bar_close)
+            rrTxt = na(rr) ? "n/a" : str.tostring(rr, "#.##")
+            alert(displayName + " " + dirTxt + " harmonic pattern completed at D on " + syminfo.ticker + " (" + timeframe.period + ") | SL " + fmtPrice(slPrice) + " | TP1 " + fmtPrice(tp1) + " | R:R " + rrTxt, alert.freq_once_per_bar_close)
 
 // ----------------------------- ALERT CONDITIONS -------------------------------
-alertcondition(lastPatternBar == bar_index, title = "Harmonic Pattern Completed", message = "A harmonic XABCD pattern completed at point D — check chart for direction and pattern name.")
+alertcondition(lastPatternBar == bar_index, title = "Harmonic Pattern Completed", message = "A harmonic XABCD pattern completed at point D — check chart for direction, pattern name, stop-loss and targets.")
 
 // ----------------------------- INFO TABLE --------------------------------------
+tfSeconds  = timeframe.in_seconds()
+tfTooLow   = tfSeconds > 0 and tfSeconds < 4 * 3600
+rrOK       = not na(lastRR) and lastRR >= minRR
+
 if showTable
-    var table infoTable = table.new(position.top_right, 2, 4, bgcolor = color.new(color.black, 70), border_width = 1, border_color = color.gray)
+    var table infoTable = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 70), border_width = 1, border_color = color.gray)
     if barstate.islast
         table.cell(infoTable, 0, 0, "Last Pattern", text_color = color.white, bgcolor = color.new(color.gray, 40))
         table.cell(infoTable, 1, 0, lastPatternName, text_color = color.white, bgcolor = color.new(color.gray, 40))
@@ -233,3 +319,13 @@ if showTable
         table.cell(infoTable, 1, 2, (na(ratioAB_XA_last) ? "—" : fmtPct(ratioAB_XA_last)) + " · " + (na(ratioBC_AB_last) ? "—" : fmtPct(ratioBC_AB_last)), text_color = color.white)
         table.cell(infoTable, 0, 3, "AD/XA", text_color = color.white)
         table.cell(infoTable, 1, 3, na(ratioAD_XA_last) ? "—" : fmtPct(ratioAD_XA_last), text_color = color.white)
+        table.cell(infoTable, 0, 4, "RSI Divergence", text_color = color.white)
+        table.cell(infoTable, 1, 4, lastDivergence ? "Yes ✓" : "No", text_color = lastDivergence ? color.lime : color.white)
+        table.cell(infoTable, 0, 5, "Stop-Loss", text_color = color.white)
+        table.cell(infoTable, 1, 5, na(lastSL) ? "—" : fmtPrice(lastSL), text_color = color.white)
+        table.cell(infoTable, 0, 6, "TP1 · TP2", text_color = color.white)
+        table.cell(infoTable, 1, 6, (na(lastTP1) ? "—" : fmtPrice(lastTP1)) + " · " + (na(lastTP2) ? "—" : fmtPrice(lastTP2)), text_color = color.white)
+        table.cell(infoTable, 0, 7, "R:R (min " + str.tostring(minRR, "#.#") + ")", text_color = color.white)
+        table.cell(infoTable, 1, 7, na(lastRR) ? "—" : str.tostring(lastRR, "#.##"), text_color = rrOK ? color.lime : color.orange)
+        table.cell(infoTable, 0, 8, "Position Size" + (showTFWarning and tfTooLow ? " · ⚠ TF<4H" : ""), text_color = color.white)
+        table.cell(infoTable, 1, 8, na(lastPosSize) ? "—" : str.tostring(lastPosSize, "#.####"), text_color = color.white)
