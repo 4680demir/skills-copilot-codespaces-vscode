@@ -514,7 +514,7 @@ fillRows(t, r0, found, nm, dr, rt, dv, sl, tp1, tp2, rr, pos, cf, wins, losses) 
     total = wins + losses
     winRate = total > 0 ? wins * 100.0 / total : float(na)
     table.cell(t, 0, r0 + 6, "Geçmiş Performans (TP1 vs SL)", text_color = color.white)
-    table.cell(t, 1, r0 + 6, na(winRate) ? "— (n=0)" : (str.tostring(winRate, "#") + "% (n=" + str.tostring(total) + ")"), text_color = na(winRate) ? color.white : (winRate >= 50 ? color.lime : color.orange)
+    table.cell(t, 1, r0 + 6, na(winRate) ? "— (n=0)" : (str.tostring(winRate, "#") + "% (n=" + str.tostring(total) + ")"), text_color = na(winRate) ? color.white : (winRate >= 50 ? color.lime : color.orange))
 
 if showTable
     var table infoTable = table.new(position.top_right, 2, 17, bgcolor = color.new(color.black, 70), border_width = 1, border_color = color.gray)
