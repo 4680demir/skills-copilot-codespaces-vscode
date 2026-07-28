@@ -378,6 +378,68 @@ runScan(zzP, zzB, zzD, zzR, newPoint, tag) =>
 [foundS, nameS, dirS, ratioS, divS, slS, tp1S, tp2S, rrS, posS, confS] = runScan(zzPriceS, zzBarS, zzDirS, zzRSIS, newPointS, "KV")
 [foundL, nameL, dirL, ratioL, divL, slL, tp1L, tp2L, rrL, posL, confL] = runScan(zzPriceL, zzBarL, zzDirL, zzRSIL, newPointL, "UV")
 
+// ----------------------------- PERFORMANCE TRACKER (non-repainting) ----------
+// Her sinyal, fiyat TP1'e mi yoksa geçersiz kılma stop-loss'una mı önce
+// ulaşıyor diye izlenir; rapor: "harmonik ticaret sayısal bir oyundur" —
+// çok sayıda geçmiş sinyal üzerinden kazanma oranı burada özetlenir.
+var int[]   pendBarS = array.new_int(0)
+var float[] pendSLS  = array.new_float(0)
+var float[] pendTP1S = array.new_float(0)
+var bool[]  pendDirS = array.new_bool(0)
+var int     winCountS  = 0
+var int     lossCountS = 0
+
+var int[]   pendBarL = array.new_int(0)
+var float[] pendSLL  = array.new_float(0)
+var float[] pendTP1L = array.new_float(0)
+var bool[]  pendDirL = array.new_bool(0)
+var int     winCountL  = 0
+var int     lossCountL = 0
+
+resolvePending(pendBar, pendSL, pendTP1, pendDir) =>
+    wins = 0
+    losses = 0
+    idx = array.size(pendBar) - 1
+    while idx >= 0
+        entryBar = array.get(pendBar, idx)
+        dirBull  = array.get(pendDir, idx)
+        sl  = array.get(pendSL, idx)
+        tp1 = array.get(pendTP1, idx)
+        hitSL   = dirBull ? low <= sl : high >= sl
+        hitTP   = dirBull ? high >= tp1 : low <= tp1
+        expired = (bar_index - entryBar) > 500   // drop stale, never-triggered signals instead of growing forever
+        if hitSL or hitTP or expired
+            if hitTP and not hitSL
+                wins := wins + 1
+            else if hitSL
+                losses := losses + 1
+            array.remove(pendBar, idx)
+            array.remove(pendSL, idx)
+            array.remove(pendTP1, idx)
+            array.remove(pendDir, idx)
+        idx := idx - 1
+    [wins, losses]
+
+[newWinsS, newLossesS] = resolvePending(pendBarS, pendSLS, pendTP1S, pendDirS)
+winCountS  := winCountS + newWinsS
+lossCountS := lossCountS + newLossesS
+
+[newWinsL, newLossesL] = resolvePending(pendBarL, pendSLL, pendTP1L, pendDirL)
+winCountL  := winCountL + newWinsL
+lossCountL := lossCountL + newLossesL
+
+if foundS
+    array.push(pendBarS, bar_index)
+    array.push(pendSLS, slS)
+    array.push(pendTP1S, tp1S)
+    array.push(pendDirS, dirS == "Bullish")
+
+if foundL
+    array.push(pendBarL, bar_index)
+    array.push(pendSLL, slL)
+    array.push(pendTP1L, tp1L)
+    array.push(pendDirL, dirL == "Bullish")
+
 // ----------------------------- LAST-SIGNAL STATE (per depth) -----------------
 var string lastNameS = "—"
 var string lastDirS  = "—"
@@ -436,7 +498,7 @@ alertcondition(lastBarS == bar_index or lastBarL == bar_index, title = "Harmonik
 tfSeconds = timeframe.in_seconds()
 tfTooLow  = tfSeconds > 0 and tfSeconds < 4 * 3600
 
-fillRows(t, r0, found, nm, dr, rt, dv, sl, tp1, tp2, rr, pos, cf) =>
+fillRows(t, r0, found, nm, dr, rt, dv, sl, tp1, tp2, rr, pos, cf, wins, losses) =>
     table.cell(t, 0, r0, found ? nm : "—", text_color = color.white, bgcolor = color.new(color.gray, 40))
     table.cell(t, 1, r0, found ? dr : "—", text_color = found and dr == "Bullish" ? bullColor : found and dr == "Bearish" ? bearColor : color.white, bgcolor = color.new(color.gray, 40))
     table.cell(t, 0, r0 + 1, "Oranlar", text_color = color.white)
@@ -449,15 +511,19 @@ fillRows(t, r0, found, nm, dr, rt, dv, sl, tp1, tp2, rr, pos, cf) =>
     table.cell(t, 1, r0 + 4, found ? (fmtPrice(sl) + " / " + fmtPrice(tp1) + " / " + fmtPrice(tp2)) : "—", text_color = color.white)
     table.cell(t, 0, r0 + 5, "R:R / Pozisyon", text_color = color.white)
     table.cell(t, 1, r0 + 5, found ? ((na(rr) ? "—" : str.tostring(rr, "#.##")) + " / " + (na(pos) ? "—" : str.tostring(pos, "#.####"))) : "—", text_color = (found and not na(rr) and rr >= minRR) ? color.lime : color.orange)
+    total = wins + losses
+    winRate = total > 0 ? wins * 100.0 / total : float(na)
+    table.cell(t, 0, r0 + 6, "Geçmiş Performans (TP1 vs SL)", text_color = color.white)
+    table.cell(t, 1, r0 + 6, na(winRate) ? "— (n=0)" : (str.tostring(winRate, "#") + "% (n=" + str.tostring(total) + ")"), text_color = na(winRate) ? color.white : (winRate >= 50 ? color.lime : color.orange)
 
 if showTable
-    var table infoTable = table.new(position.top_right, 2, 15, bgcolor = color.new(color.black, 70), border_width = 1, border_color = color.gray)
+    var table infoTable = table.new(position.top_right, 2, 17, bgcolor = color.new(color.black, 70), border_width = 1, border_color = color.gray)
     if barstate.islast
         table.cell(infoTable, 0, 0, "Zaman Dilimi", text_color = color.white, bgcolor = color.new(color.gray, 20))
         table.cell(infoTable, 1, 0, (showTFWarning and tfTooLow ? "⚠ <4H " : "") + timeframe.period, text_color = (showTFWarning and tfTooLow) ? color.orange : color.white, bgcolor = color.new(color.gray, 20))
         table.cell(infoTable, 0, 1, "Kısa Vade (" + str.tostring(pivotLenShort) + ")", text_color = color.white, bgcolor = color.new(color.gray, 55))
         table.cell(infoTable, 1, 1, "", bgcolor = color.new(color.gray, 55))
-        fillRows(infoTable, 2, true, lastNameS, lastDirS, lastRatioS, lastDivS, lastSLS, lastTP1S, lastTP2S, lastRRS, lastPosS, lastConfS)
-        table.cell(infoTable, 0, 8, "Uzun Vade (" + str.tostring(pivotLenLong) + ")" + (scanLongTerm ? "" : " · Kapalı"), text_color = color.white, bgcolor = color.new(color.gray, 55))
-        table.cell(infoTable, 1, 8, "", bgcolor = color.new(color.gray, 55))
-        fillRows(infoTable, 9, scanLongTerm, lastNameL, lastDirL, lastRatioL, lastDivL, lastSLL, lastTP1L, lastTP2L, lastRRL, lastPosL, lastConfL)
+        fillRows(infoTable, 2, true, lastNameS, lastDirS, lastRatioS, lastDivS, lastSLS, lastTP1S, lastTP2S, lastRRS, lastPosS, lastConfS, winCountS, lossCountS)
+        table.cell(infoTable, 0, 9, "Uzun Vade (" + str.tostring(pivotLenLong) + ")" + (scanLongTerm ? "" : " · Kapalı"), text_color = color.white, bgcolor = color.new(color.gray, 55))
+        table.cell(infoTable, 1, 9, "", bgcolor = color.new(color.gray, 55))
+        fillRows(infoTable, 10, scanLongTerm, lastNameL, lastDirL, lastRatioL, lastDivL, lastSLL, lastTP1L, lastTP2L, lastRRL, lastPosL, lastConfL, winCountL, lossCountL)

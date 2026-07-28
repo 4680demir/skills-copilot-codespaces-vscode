@@ -48,6 +48,29 @@ Bu gösterge üç kaynaktan sentezlenmiştir:
    - Hesap büyüklüğü ve risk yüzdesine göre **önerilen pozisyon
      büyüklüğü** hesaplanır (rapordaki "%1/%2 Kuralı");
    - İsteğe bağlı `alert()` tetiklenir (SL/TP1/R:R bilgisiyle birlikte).
+5. Sinyal kaydedildikten sonra, fiyatın **TP1'e mi yoksa geçersiz kılma
+   stop-loss'una mı önce ulaştığı** otomatik olarak izlenir ve kısa/uzun
+   vade için ayrı ayrı bir "geçmiş performans" (kazanma oranı) istatistiği
+   biriktirilir.
+
+## Geçmiş performans takibi (win-rate)
+
+Rapor, harmonik ticaretin "sayısal bir oyun" olduğunu ve yüksek başarımlı
+bir stratejinin bile işlemlerin bir kısmını kaybedeceğini, dolayısıyla
+istatistiksel anlamlılık için çok sayıda işlem üzerinden değerlendirme
+gerektiğini vurgular. Bu somutlaştırmak için:
+
+- Her onaylanan sinyal (KV/UV ayrı ayrı) "beklemede" listesine eklenir.
+- Sonraki barlarda, o barın en yüksek/en düşük fiyatı TP1'i mi yoksa
+  stop-loss'u mu önce test ediyor diye kontrol edilir; TP1 önce
+  gelirse **kazanç**, stop-loss önce (veya aynı barda ikisi de tetiklenip
+  belirsizse, temkinli varsayımla stop-loss) gelirse **kayıp** sayılır.
+- 500 bar boyunca ne SL ne TP1'e ulaşmayan sinyaller, istatistiği
+  çarpıtmamak için sonuçsuz sayılıp listeden düşürülür.
+- Tablodaki "Geçmiş Performans" satırı, birikmiş kazanma oranını ve
+  örneklem büyüklüğünü (`n=`) gösterir — bu, gösterge sadece o barlarda
+  zaten bilinen geçmiş fiyat hareketini kullandığından **repaint etmeyen**
+  bir istatistiktir.
 
 ## Desteklenen formasyonlar ve oran tabloları
 
