@@ -1,10 +1,10 @@
-# Harmonic Patterns Pro — XABCD Scanner + Risk Engine (Pine Script v5)
+# Harmonic Patterns Pro — Çoklu Ölçek XABCD Tarayıcı + Güven Skoru + Risk Motoru (Pine Script v5)
 
 Hisse senedi, endeks, forex ve kripto varlıklar için **uzman seviyesinde**
 harmonik formasyon (XABCD) tarama göstergesi. TradingView'da kullanılmak
 üzere Pine Script v5 ile yazılmıştır: `HarmonicPatternsPro.pine`.
 
-Bu gösterge iki kaynaktan sentezlenmiştir:
+Bu gösterge üç kaynaktan sentezlenmiştir:
 
 1. Kullanıcı tarafından paylaşılan **"Eski Vazgeçilmezler, Yeni
    Verimlilikler: Hisse Senetleri ve Kripto Varlıklar İçin Harmonik
@@ -16,12 +16,17 @@ Bu gösterge iki kaynaktan sentezlenmiştir:
    senedi–kripto varlık sınıfı farklarını ele alır.
 2. Genel harmonik ticaret literatüründen (bkz. Kaynaklar) ve güncel dış
    kaynak araştırmasından derlenen, kamuya açık Fibonacci oran tabloları.
+3. Kullanıcının paylaştığı, çalışan iki referans Pine script'inin
+   değerlendirilmesi — bkz. **"Referans script'lerden neler alındı"**.
 
 ## Yöntem
 
-1. **Zig-zag motoru**: `ta.pivothigh` / `ta.pivotlow` ile onaylanmış dönüş
-   noktalarından, birbirini takip eden tepe/dip şeklinde alternatif bir
-   zig-zag dizisi oluşturulur (her pivotta o barın RSI değeri de saklanır).
+1. **Çoklu ölçek zig-zag motoru**: `ta.pivothigh` / `ta.pivotlow` ile
+   onaylanmış dönüş noktalarından, birbirini takip eden tepe/dip şeklinde
+   alternatif bir zig-zag dizisi oluşturulur (her pivotta o barın RSI
+   değeri de saklanır). **İki bağımsız derinlikte** (Kısa Vade ve Uzun
+   Vade) eş zamanlı çalışır, böylece aynı grafikte hem küçük hem büyük
+   ölçekli harmonik yapılar yakalanır.
 2. Dizideki **son 5 nokta** (X-A-B-C-D) arasındaki bacaklar (XA, AB, BC,
    CD, AD, XC) ölçülür.
 3. Bu bacak oranları, aşağıdaki klasik harmonik formasyon tablolarıyla
@@ -30,9 +35,13 @@ Bu gösterge iki kaynaktan sentezlenmiştir:
    Carney'nin PRZ mantığıyla (çoklu Fibonacci ölçüsünün kesiştiği bir
    bölge) birleştirilerek uygulanır.
 4. D noktasında bir formasyon eşleşirse:
-   - XABCD çizgileri, nokta etiketleri, PRZ kutusu çizilir;
+   - XABCD çizgileri, nokta etiketleri, PRZ kutusu ve isteğe bağlı
+     **klasik gölgeli "bowtie" görünüm** (XB/BD/AC iç çizgileri + dolgu)
+     çizilir;
    - **B↔D noktaları arasında RSI diverjansı** kontrol edilir (rapor:
      "momentum göstergelerindeki diverjanslar... kritik öneme sahiptir");
+   - Formasyon tipi, RSI diverjansı, hacim düşüşü ve trend hizalanması
+     ağırlıklandırılarak **0-100 arası bir güven skoru** hesaplanır;
    - **Geçersiz kılma noktasına dayalı stop-loss**, CD bacağının %38.2 ve
      %61.8 seviyelerinden iki take-profit ve hesaplanan **risk/reward**
      oranı üretilir;
@@ -73,6 +82,37 @@ seviyelerine nadiren tam isabet ettiğinden.
 > yanlış-pozitif üretme riskini almamak için bu sürüme **dahil
 > edilmemiştir**. Güvenilir bir kaynak/örnek sağlanırsa eklenebilir.
 
+## Çoklu ölçek tarama (Kısa Vade / Uzun Vade)
+
+Gösterge, aynı anda **iki bağımsız pivot derinliğinde** tarama yapar:
+
+- **Kısa Vade (KV)**: varsayılan pivot uzunluğu 5 — daha sık, daha küçük
+  formasyonlar.
+- **Uzun Vade (UV)**: varsayılan pivot uzunluğu 13 — daha nadir ama daha
+  anlamlı, büyük ölçekli formasyonlar. `Uzun Vade Taramayı da Etkinleştir`
+  ile kapatılabilir.
+
+Her iki derinlik de birbirinden bağımsız çizim yapar (etiketler `[KV]` /
+`[UV]` ön ekiyle işaretlenir) ve bilgi tablosunda ayrı satırlarda
+gösterilir — böylece kısa vadeli gürültü ile uzun vadeli yapı aynı anda
+karşılaştırılabilir.
+
+## Güven skoru (0-100)
+
+Her tespit edilen formasyona, katı bir geçti/kaldı sonucu yerine
+derecelendirilmiş bir kalite skoru atanır:
+
+- **Taban güvenilirlik**: formasyon tipine göre (Cypher 80, Shark 77,
+  Crab 75, Deep Crab 73, Gartley 70, Bat 65, Butterfly 62, AB=CD 55) —
+  literatürde daha sıkı geometrik kısıtlara sahip formasyonlara (Cypher,
+  Shark, Crab) daha yüksek taban puanı verilir.
+- **+10** RSI diverjansı teyit edilirse.
+- **+10** hacim düşüşü teyidi açık ve sağlanıyorsa.
+- **+10** fiyat, formasyon yönüyle uyumlu tarafta EMA'ya göre konumlanıyorsa.
+- Skor 100 ile sınırlandırılır. `Sadece Güçlü Sinyalleri Göster` açılırsa,
+  skor `Minimum Güven Skoru`nun altındaki formasyonlar çizilmez/alarm
+  vermez.
+
 ## Konfirmasyon filtreleri (rapor: "formasyonlar tek başına yeterli değildir")
 
 - **RSI Divergence (B vs D)**: Bullish yapılarda D, B'den daha düşük bir
@@ -100,16 +140,18 @@ seviyelerine nadiren tam isabet ettiğinden.
 
 ## Girdi parametreleri
 
-- **Pivot Lookback**: Zig-zag'in duyarlılığı (yüksek = daha az/daha önemli
-  dönüşler).
+- **Zig-Zag / Çoklu Ölçek Tarama**: Kısa/uzun vade pivot uzunlukları,
+  uzun vade taramayı açma/kapatma.
 - **Ratio Tolerance (%)**: Fibonacci oran penceresinin toleransı.
+- **Konfluans / Güven Skoru**: Skoru hesapla, sadece güçlü sinyalleri
+  göster eşiği, trend EMA uzunluğu.
 - **Confirmation Filters**: RSI diverjansı, azalan hacim şartı, kripto
   zaman dilimi uyarısı.
 - **Risk Management**: Hesap büyüklüğü, işlem başına risk %, minimum R:R,
   geçersiz kılma tamponu.
 - **Patterns to Scan**: Her formasyonu ayrı ayrı açıp kapatma.
-- **Visuals**: Renkler, PRZ kutusu, SL/TP çizgileri, Türkçe isimler, özet
-  tablo.
+- **Visuals**: Renkler, klasik gölgeli görünüm, PRZ kutusu, SL/TP
+  çizgileri, Türkçe isimler, özet tablo.
 - **Alerts**: D noktasında formasyon tamamlandığında `alert()` çağrısı
   (SL/TP1/R:R bilgisiyle).
 
@@ -117,22 +159,57 @@ seviyelerine nadiren tam isabet ettiğinden.
 
 1. TradingView → Pine Editor → `HarmonicPatternsPro.pine` içeriğini
    yapıştırın → **Add to Chart**.
-2. Sağ üstteki tablo son tespit edilen formasyonu, yön/oranlarını, RSI
-   diverjansını, SL/TP seviyelerini, R:R'yi ve önerilen pozisyon
-   büyüklüğünü gösterir.
+2. Sağ üstteki tablo, kısa ve uzun vade için ayrı ayrı: son tespit edilen
+   formasyonu, yön/oranlarını, güven skorunu, RSI diverjansını, SL/TP
+   seviyelerini, R:R'yi ve önerilen pozisyon büyüklüğünü gösterir.
 3. Alarm kurmak için gösterge üzerinden "Add Alert" → Condition olarak
-   göstergeyi ve `Harmonic Pattern Completed` koşulunu seçin (veya
+   göstergeyi ve `Harmonik Formasyon Tamamlandı` koşulunu seçin (veya
    `alert()` tabanlı otomatik mesajları kullanın).
+
+## Referans script'lerden neler alındı, neler alınmadı
+
+Kullanıcı, geliştirmeye devam etmek için çalışan iki referans Pine
+script'i paylaştı (bir "konfluans skoru" motoru + 4 farklı zig-zag
+derinliğinde çalışan klasik bir XABCD tarayıcı). Değerlendirme sonucu:
+
+**Alınanlar:**
+- Birden fazla pivot derinliğinde eş zamanlı tarama fikri (bu sürümde 2
+  derinliğe — Kısa Vade/Uzun Vade — sadeleştirildi).
+- XA-XB ve BC-BD kanatlarının `linefill` ile gölgeli çizilmesi (klasik
+  "bowtie" harmonik görünüm).
+- Formasyon kalitesini tek bir geçti/kaldı sonucu yerine derecelendirilmiş
+  bir skorla ifade etme fikri (konfluans/güven skoru).
+
+**Alınmayanlar (gerekçeli):**
+- Referans script'teki oran tabloları, sabit bir tolerans bandını (örn.
+  Gartley için 0.618 ± %5 → 0.588–0.648) **ayrıca** genel bir tolerans
+  çarpanıyla (±%18) genişletiyordu — bu çifte gevşetme, standart
+  Gartley/Carney oranlarından belirgin şekilde sapıyor (örn. Gartley'nin
+  D/XA'sını 0.786 yerine 0.786–0.886'ya kadar kabul ediyor) ve yanlış
+  pozitif oranını artırma riski taşıyor. Bu sürüm, tek bir kullanıcı
+  toleransı ile literatürdeki (Gartley 1935, Carney) orijinal dar oran
+  bantlarını korumayı tercih etti.
+- Referans script'in "konfluans" motorundaki Cypher tanımı (AB/XA, BC/AB,
+  CD/BC, XD/XA'yı standart-dışı hedeflerle kontrol ediyordu) standart
+  Cypher geometrisiyle (AB/XA, XC/XA, CD/XC) örtüşmüyordu; bu sürüm
+  standart tanımı korudu.
+- 5-0 (Five-O) deseni ve 4'lü zig-zag derinliği: karmaşıklık/hata riskini
+  kontrollü tutmak için kapsam dışında bırakıldı (5-0 için ayrıca bkz.
+  aşağıdaki not).
 
 ## Kısıtlamalar
 
-- Pivot onayı, `Pivot Lookback` kadar bar sağa bakılarak yapıldığından, D
-  noktası oluştuktan bu kadar bar sonra onaylanır (repaint etmeyen ama
-  gecikmeli standart bir pivot tarayıcı davranışıdır).
+- Pivot onayı, ilgili derinliğin pivot uzunluğu kadar bar sağa bakılarak
+  yapıldığından, D noktası oluştuktan bu kadar bar sonra onaylanır
+  (repaint etmeyen ama gecikmeli standart bir pivot tarayıcı
+  davranışıdır).
 - Formasyon aralıkları birbirine yakın olabildiğinden (örn. Bat/Crab/
   Cypher/Shark'ın AB/XA aralıkları örtüşür), nadiren birden fazla formasyon
   aynı anda eşleşebilir; kod ilk eşleşeni önceliklendirir. Bu, tüm tolerans
   tabanlı XABCD tarayıcılarının paylaştığı bilinen bir sınırlamadır.
+- Güven skoru, literatürdeki genel formasyon güvenilirliği gözlemlerine
+  dayanan sezgisel bir ağırlıklandırmadır; istatistiksel olarak geriye
+  dönük test edilmiş bir olasılık değildir.
 - Bu gösterge bir sinyal/analiz aracıdır, yatırım tavsiyesi değildir.
   Rapor da vurguladığı gibi harmonik ticaret "sayısal bir oyundur" —
   yüksek başarımlı bir strateji bile işlemlerin bir kısmını kaybeder;

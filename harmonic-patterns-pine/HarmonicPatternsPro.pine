@@ -1,35 +1,45 @@
 //@version=5
 // =============================================================================
-// Harmonic Patterns Pro — XABCD Scanner + Risk Engine (Gartley, Bat, Butterfly,
-// Crab, Deep Crab, Shark, Cypher, AB=CD) for stocks, indices, FX and crypto.
+// Harmonic Patterns Pro — Multi-Scale XABCD Scanner + Confidence + Risk Engine
+// (Gartley, Bat, Butterfly, Crab, Deep Crab, Shark, Cypher, AB=CD) for stocks,
+// indices, FX and crypto.
 //
-// Detection: builds a zig-zag from confirmed swing pivots, then measures the
-// Fibonacci ratios between the last five alternating points (X-A-B-C-D)
+// Detection: builds two independent zig-zags (short-term and long-term pivot
+// depths, scanned simultaneously) from confirmed swing pivots, then measures
+// the Fibonacci ratios between the last five alternating points (X-A-B-C-D)
 // against H.M. Gartley's original ratios (1935, "Profits in the Stock
-// Market") as later formalized by Scott Carney's Harmonic Trading /
-// Potential Reversal Zone (PRZ) methodology.
+// Market") as later formalized by Scott Carney's Harmonic Trading / Potential
+// Reversal Zone (PRZ) methodology. Ratio windows are intentionally kept close
+// to the textbook values (± a single user tolerance) rather than pre-widened,
+// to avoid the false-positive drift that comes from stacking two tolerance
+// bands on top of each other.
+//
+// Confidence layer: each completed pattern gets a 0-100 score combining a
+// per-pattern base reliability weight with bonuses for RSI divergence (B vs
+// D), declining volume into D, and price/EMA trend alignment — a graded
+// alternative to a plain pass/fail match.
 //
 // Risk layer (Carney's methodology, see README sources): every completed
 // pattern gets an invalidation-based stop-loss, two Fibonacci take-profit
 // levels off the CD leg, a computed risk/reward ratio, and an account-based
-// position-size suggestion (the classic 1%/2% risk rule). An RSI divergence
-// check (B vs D) and a volume-decline check add the confirmation layer the
-// source material stresses is required beyond the raw geometric pattern.
+// position-size suggestion (the classic 1%/2% risk rule).
 //
-// Note: pivots require `Pivot Lookback` bars to their right to confirm, so
-// point D is confirmed that many bars after it actually forms — this is a
-// standard, non-repainting trade-off shared by every pivot-based scanner.
+// Note: pivots require their own `Pivot Lookback` bars to the right to
+// confirm, so point D is confirmed that many bars after it actually forms —
+// a standard, non-repainting trade-off shared by every pivot-based scanner.
 // =============================================================================
-indicator("Harmonic Patterns Pro [XABCD Scanner]", shorttitle = "Harmonic XABCD", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200)
+indicator("Harmonic Patterns Pro [XABCD Scanner]", shorttitle = "Harmonic XABCD", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 200, max_bars_back = 1000)
 
 // ----------------------------- INPUTS ---------------------------------------
-grpPivot = "Zig-Zag / Pivot Detection"
-pivotLen = input.int(5, "Pivot Lookback (left = right bars)", minval = 2, maxval = 50, group = grpPivot, tooltip = "Higher = fewer, more significant swings. Lower = more, noisier swings.")
+grpPivot = "Zig-Zag / Çoklu Ölçek Tarama"
+pivotLenShort = input.int(5, "Kısa Vade Pivot Uzunluğu", minval = 2, maxval = 50, group = grpPivot, tooltip = "Yüksek = daha az/daha önemli dönüşler. Düşük = daha fazla/daha gürültülü dönüşler.")
+scanLongTerm  = input.bool(true, "Uzun Vade Taramayı da Etkinleştir", group = grpPivot, tooltip = "Aynı grafikte, farklı bir pivot derinliğinde ikinci bir harmonik tarama daha çalıştırır (çoklu ölçek).")
+pivotLenLong  = input.int(13, "Uzun Vade Pivot Uzunluğu", minval = 3, maxval = 100, group = grpPivot)
 
-grpTol = "Pattern Validation"
-tolerance = input.float(6.0, "Ratio Tolerance (%)", minval = 0.0, maxval = 25.0, step = 0.5, group = grpTol, tooltip = "Expands every Fibonacci ratio window by this percentage on each side. Real-world swings rarely hit ratios exactly.")
+grpTol = "Formasyon Doğrulama"
+tolerance = input.float(6.0, "Fibonacci Oran Toleransı (%)", minval = 0.0, maxval = 25.0, step = 0.5, group = grpTol, tooltip = "Her Fibonacci oran penceresini bu yüzde kadar iki yönde genişletir. Gerçek piyasa dalgalanmaları oranlara nadiren tam isabet eder.")
 
-grpPatterns = "Patterns to Scan"
+grpPatterns = "Taranacak Formasyonlar"
 showGartley   = input.bool(true, "Gartley",    group = grpPatterns)
 showBat       = input.bool(true, "Bat",        group = grpPatterns)
 showButterfly = input.bool(true, "Butterfly",  group = grpPatterns)
@@ -39,78 +49,102 @@ showShark     = input.bool(true, "Shark (Şakal)",  group = grpPatterns)
 showCypher    = input.bool(true, "Cypher",     group = grpPatterns)
 showABCD      = input.bool(true, "AB=CD",      group = grpPatterns)
 
-grpConfirm = "Confirmation Filters (Carney: patterns alone are not enough)"
-useRSIDivergence = input.bool(true, "Compute RSI Divergence (B vs D)", group = grpConfirm)
-rsiLen           = input.int(14, "RSI Length", minval = 2, group = grpConfirm)
-useVolDecline    = input.bool(false, "Require Declining Volume into D", group = grpConfirm, tooltip = "Carney: volume typically fades as a harmonic completes — a decline into D is the more reliable exhaustion signal (not a volume spike).")
-volLen           = input.int(20, "Volume MA Length", minval = 5, group = grpConfirm)
-showTFWarning    = input.bool(true, "Warn if Timeframe < 4H (recommended for crypto)", group = grpConfirm)
+grpConf = "Konfluans / Güven Skoru"
+useConfidence = input.bool(true, "Güven Skorunu Hesapla (0-100)", group = grpConf, tooltip = "Formasyon tipinin taban güvenilirliğini; RSI diverjansı, azalan hacim ve trend hizalanmasıyla ağırlıklandırır.")
+onlyStrong    = input.bool(false, "Sadece Güçlü Sinyalleri Göster", group = grpConf)
+minConfidence = input.int(60, "Minimum Güven Skoru (%)", minval = 0, maxval = 100, group = grpConf)
+trendEmaLen   = input.int(50, "Trend EMA Uzunluğu", minval = 5, group = grpConf)
 
-grpRisk = "Risk Management (Carney's 1%/2% Rule)"
-accountSize    = input.float(10000, "Account Size (quote currency)", minval = 0, group = grpRisk)
-riskPercent    = input.float(1.0, "Risk per Trade (%)", minval = 0.1, maxval = 10.0, step = 0.1, group = grpRisk)
-minRR          = input.float(2.0, "Minimum Acceptable Risk/Reward", minval = 0.5, step = 0.5, group = grpRisk)
-invalidPct     = input.float(3.0, "Invalidation Buffer beyond X (% of XA)", minval = 0.0, maxval = 20.0, step = 0.5, group = grpRisk, tooltip = "Stop-loss sits beyond X by this fraction of the XA leg — not on the pattern itself, on its invalidation point.")
+grpConfirm = "Konfirmasyon Filtreleri (formasyon tek başına yeterli değildir)"
+useRSIDivergence = input.bool(true, "RSI Diverjansını Hesapla (B vs D)", group = grpConfirm)
+rsiLen           = input.int(14, "RSI Uzunluğu", minval = 2, group = grpConfirm)
+useVolDecline    = input.bool(false, "Azalan Hacim Şartı Koş (sert filtre)", group = grpConfirm, tooltip = "Carney: formasyon tamamlanırken hacmin düşmesi, artmasından daha güvenilir bir tükeniş sinyalidir.")
+volLen           = input.int(20, "Hacim Ortalaması Uzunluğu", minval = 5, group = grpConfirm)
+showTFWarning    = input.bool(true, "Kripto için Zaman Dilimi Uyarısı (<4H)", group = grpConfirm)
 
-grpViz = "Visuals"
-bullColor      = input.color(color.new(color.teal, 0),   "Bullish Pattern Color", group = grpViz)
-bearColor      = input.color(color.new(color.maroon, 0), "Bearish Pattern Color", group = grpViz)
-lineWidth      = input.int(2, "Leg Line Width", minval = 1, maxval = 5, group = grpViz)
-showRatios     = input.bool(true, "Show Ratio Labels on Legs", group = grpViz)
-showPRZ        = input.bool(true, "Show PRZ Zone Box at D", group = grpViz)
-showSLTP       = input.bool(true, "Show Stop-Loss / Take-Profit Lines", group = grpViz)
-showTurkish    = input.bool(false, "Show Turkish Pattern Names", group = grpViz)
-showTable      = input.bool(true, "Show Last-Signal Info Table", group = grpViz)
+grpRisk = "Risk Yönetimi (Carney'nin %1/%2 Kuralı)"
+accountSize = input.float(10000, "Hesap Büyüklüğü (kote para birimi)", minval = 0, group = grpRisk)
+riskPercent = input.float(1.0, "İşlem Başına Risk (%)", minval = 0.1, maxval = 10.0, step = 0.1, group = grpRisk)
+minRR       = input.float(2.0, "Minimum Kabul Edilebilir Risk/Ödül", minval = 0.5, step = 0.5, group = grpRisk)
+invalidPct  = input.float(3.0, "Geçersiz Kılma Tamponu (XA'nın %'si)", minval = 0.0, maxval = 20.0, step = 0.5, group = grpRisk, tooltip = "Stop-loss, formasyonun kendisine değil X noktasının biraz ötesindeki geçersiz kılma noktasına yerleştirilir.")
 
-grpAlert = "Alerts"
-alertOnComplete = input.bool(true, "Fire alert() when a pattern completes at D", group = grpAlert)
+grpViz = "Görsellik"
+bullColor   = input.color(color.new(color.teal, 0),   "Bullish Renk", group = grpViz)
+bearColor   = input.color(color.new(color.maroon, 0), "Bearish Renk", group = grpViz)
+lineWidth   = input.int(2, "Bacak Çizgi Kalınlığı", minval = 1, maxval = 5, group = grpViz)
+classicStyle = input.bool(true, "Klasik Gölgeli Görünüm (XB/BD/AC + Dolgu)", group = grpViz, tooltip = "XA-XB ve BC-BD kanatlarını dolgulu şekilde çizerek geleneksel harmonik formasyon görünümünü ekler.")
+showRatios  = input.bool(true, "Bacak Etiketlerinde Oranları Göster", group = grpViz)
+showPRZ     = input.bool(true, "D Noktasında PRZ Kutusu Göster", group = grpViz)
+showSLTP    = input.bool(true, "Stop-Loss / Take-Profit Çizgilerini Göster", group = grpViz)
+showTurkish = input.bool(false, "Türkçe Formasyon İsimleri", group = grpViz)
+showTable   = input.bool(true, "Son Sinyal Bilgi Tablosu", group = grpViz)
 
-// ----------------------------- ZIG-ZAG ENGINE --------------------------------
-var float[] zzPrice = array.new_float(0)
-var int[]   zzBar   = array.new_int(0)
-var int[]   zzDir   = array.new_int(0)   //  1 = swing high,  -1 = swing low
-var float[] zzRSI   = array.new_float(0) // RSI value at the pivot's own bar
+grpAlert = "Alarmlar"
+alertOnComplete = input.bool(true, "D'de Formasyon Tamamlanınca alert() Tetikle", group = grpAlert)
 
-addPivot(price, bar, dir, rsiAtPivot) =>
-    n = array.size(zzDir)
+// ----------------------------- ZIG-ZAG STORAGE (2 depths: ST / LT) -----------
+var float[] zzPriceS = array.new_float(0)
+var int[]   zzBarS   = array.new_int(0)
+var int[]   zzDirS   = array.new_int(0)
+var float[] zzRSIS   = array.new_float(0)
+
+var float[] zzPriceL = array.new_float(0)
+var int[]   zzBarL   = array.new_int(0)
+var int[]   zzDirL   = array.new_int(0)
+var float[] zzRSIL   = array.new_float(0)
+
+addPivotTo(zzP, zzB, zzD, zzR, price, bar, dir, rsiAtPivot) =>
+    n = array.size(zzD)
     if n == 0
-        array.push(zzPrice, price)
-        array.push(zzBar, bar)
-        array.push(zzDir, dir)
-        array.push(zzRSI, rsiAtPivot)
+        array.push(zzP, price)
+        array.push(zzB, bar)
+        array.push(zzD, dir)
+        array.push(zzR, rsiAtPivot)
     else
-        lastDir = array.get(zzDir, n - 1)
+        lastDir = array.get(zzD, n - 1)
         if dir == lastDir
-            lastPrice = array.get(zzPrice, n - 1)
+            lastPrice = array.get(zzP, n - 1)
             replace = dir == 1 ? price > lastPrice : price < lastPrice
             if replace
-                array.set(zzPrice, n - 1, price)
-                array.set(zzBar, n - 1, bar)
-                array.set(zzRSI, n - 1, rsiAtPivot)
+                array.set(zzP, n - 1, price)
+                array.set(zzB, n - 1, bar)
+                array.set(zzR, n - 1, rsiAtPivot)
         else
-            array.push(zzPrice, price)
-            array.push(zzBar, bar)
-            array.push(zzDir, dir)
-            array.push(zzRSI, rsiAtPivot)
-    if array.size(zzDir) > 8
-        array.shift(zzPrice)
-        array.shift(zzBar)
-        array.shift(zzDir)
-        array.shift(zzRSI)
+            array.push(zzP, price)
+            array.push(zzB, bar)
+            array.push(zzD, dir)
+            array.push(zzR, rsiAtPivot)
+    if array.size(zzD) > 8
+        array.shift(zzP)
+        array.shift(zzB)
+        array.shift(zzD)
+        array.shift(zzR)
 
-ph = ta.pivothigh(pivotLen, pivotLen)
-pl = ta.pivotlow(pivotLen, pivotLen)
 rsiSeries = ta.rsi(close, rsiLen)
-volMA = ta.sma(volume, volLen)
+volMA     = ta.sma(volume, volLen)
+emaTrend  = ta.ema(close, trendEmaLen)
 
-sizeBefore = array.size(zzDir)
-if not na(pl)
-    addPivot(pl, bar_index - pivotLen, -1, rsiSeries[pivotLen])
-if not na(ph)
-    addPivot(ph, bar_index - pivotLen, 1, rsiSeries[pivotLen])
-newPointAdded = array.size(zzDir) > sizeBefore
+// short-term pivots (always computed)
+phS = ta.pivothigh(pivotLenShort, pivotLenShort)
+plS = ta.pivotlow(pivotLenShort, pivotLenShort)
+sizeBeforeS = array.size(zzDirS)
+if not na(plS)
+    addPivotTo(zzPriceS, zzBarS, zzDirS, zzRSIS, plS, bar_index - pivotLenShort, -1, rsiSeries[pivotLenShort])
+if not na(phS)
+    addPivotTo(zzPriceS, zzBarS, zzDirS, zzRSIS, phS, bar_index - pivotLenShort, 1, rsiSeries[pivotLenShort])
+newPointS = array.size(zzDirS) > sizeBeforeS
 
-// ----------------------------- RATIO HELPERS ---------------------------------
+// long-term pivots (ta.* calls stay unconditional; only storage is gated)
+phL = ta.pivothigh(pivotLenLong, pivotLenLong)
+plL = ta.pivotlow(pivotLenLong, pivotLenLong)
+sizeBeforeL = array.size(zzDirL)
+if scanLongTerm and not na(plL)
+    addPivotTo(zzPriceL, zzBarL, zzDirL, zzRSIL, plL, bar_index - pivotLenLong, -1, rsiSeries[pivotLenLong])
+if scanLongTerm and not na(phL)
+    addPivotTo(zzPriceL, zzBarL, zzDirL, zzRSIL, phL, bar_index - pivotLenLong, 1, rsiSeries[pivotLenLong])
+newPointL = scanLongTerm and array.size(zzDirL) > sizeBeforeL
+
+// ----------------------------- HELPERS ---------------------------------------
 inZone(val, lo, hi) =>
     loT = lo * (1 - tolerance / 100)
     hiT = hi * (1 + tolerance / 100)
@@ -133,199 +167,297 @@ turkishName(name) =>
         result := "Şakal (Shark)"
     result
 
-// ----------------------------- PATTERN STATE ----------------------------------
-var string lastPatternName = "—"
-var string lastPatternDir  = "—"
-var float  lastPatternBar  = na
-var float  ratioAB_XA_last = na
-var float  ratioBC_AB_last = na
-var float  ratioAD_XA_last = na
-var bool   lastDivergence  = false
-var float  lastSL          = na
-var float  lastTP1         = na
-var float  lastTP2         = na
-var float  lastRR          = na
-var float  lastPosSize     = na
+baseConfidence(name) =>
+    result = 50.0
+    if name == "Gartley"
+        result := 70.0
+    else if name == "Bat"
+        result := 65.0
+    else if name == "Butterfly"
+        result := 62.0
+    else if name == "Crab"
+        result := 75.0
+    else if name == "Deep Crab"
+        result := 73.0
+    else if name == "Shark"
+        result := 77.0
+    else if name == "Cypher"
+        result := 80.0
+    else if name == "AB=CD"
+        result := 55.0
+    result
 
-if newPointAdded and array.size(zzDir) >= 5
-    n = array.size(zzDir)
-    // last five alternating points: X A B C D
-    xPrice = array.get(zzPrice, n - 5)
-    aPrice = array.get(zzPrice, n - 4)
-    bPrice = array.get(zzPrice, n - 3)
-    cPrice = array.get(zzPrice, n - 2)
-    dPrice = array.get(zzPrice, n - 1)
+// ----------------------------- SCAN + DRAW ENGINE (called once per depth) ----
+runScan(zzP, zzB, zzD, zzR, newPoint, tag) =>
+    found    = false
+    outName  = ""
+    outDir   = ""
+    outRatio = ""
+    outDiv   = false
+    outSL    = float(na)
+    outTP1   = float(na)
+    outTP2   = float(na)
+    outRR    = float(na)
+    outPos   = float(na)
+    outConf  = float(na)
 
-    xBar = array.get(zzBar, n - 5)
-    aBar = array.get(zzBar, n - 4)
-    bBar = array.get(zzBar, n - 3)
-    cBar = array.get(zzBar, n - 2)
-    dBar = array.get(zzBar, n - 1)
+    if newPoint and array.size(zzD) >= 5
+        n = array.size(zzD)
+        // last five alternating points: X A B C D
+        xPrice = array.get(zzP, n - 5)
+        aPrice = array.get(zzP, n - 4)
+        bPrice = array.get(zzP, n - 3)
+        cPrice = array.get(zzP, n - 2)
+        dPrice = array.get(zzP, n - 1)
 
-    bRSI = array.get(zzRSI, n - 3)
-    dRSI = array.get(zzRSI, n - 1)
+        xBar = array.get(zzB, n - 5)
+        aBar = array.get(zzB, n - 4)
+        bBar = array.get(zzB, n - 3)
+        cBar = array.get(zzB, n - 2)
+        dBar = array.get(zzB, n - 1)
 
-    dirX = array.get(zzDir, n - 5)
-    bullish = dirX == -1   // X is a low -> structure resolves as a bullish reversal at D
+        bRSI = array.get(zzR, n - 3)
+        dRSI = array.get(zzR, n - 1)
 
-    XA = math.abs(aPrice - xPrice)
-    AB = math.abs(bPrice - aPrice)
-    BC = math.abs(cPrice - bPrice)
-    CD = math.abs(dPrice - cPrice)
-    AD = math.abs(dPrice - aPrice)
-    XC = math.abs(cPrice - xPrice)
+        dirX = array.get(zzD, n - 5)
+        bullish = dirX == -1   // X is a low -> structure resolves as a bullish reversal at D
 
-    validLegs = XA > 0 and AB > 0 and BC > 0 and XC > 0
+        XA = math.abs(aPrice - xPrice)
+        AB = math.abs(bPrice - aPrice)
+        BC = math.abs(cPrice - bPrice)
+        CD = math.abs(dPrice - cPrice)
+        AD = math.abs(dPrice - aPrice)
+        XC = math.abs(cPrice - xPrice)
 
-    r_AB_XA = validLegs ? AB / XA : na
-    r_BC_AB = validLegs ? BC / AB : na
-    r_CD_BC = (validLegs and BC > 0) ? CD / BC : na
-    r_AD_XA = validLegs ? AD / XA : na
-    r_XC_XA = validLegs ? XC / XA : na
-    r_CD_XC = (validLegs and XC > 0) ? CD / XC : na
+        validLegs = XA > 0 and AB > 0 and BC > 0 and XC > 0
 
-    volOK = not useVolDecline or volume <= volMA
+        r_AB_XA = validLegs ? AB / XA : na
+        r_BC_AB = validLegs ? BC / AB : na
+        r_CD_BC = (validLegs and BC > 0) ? CD / BC : na
+        r_AD_XA = validLegs ? AD / XA : na
+        r_XC_XA = validLegs ? XC / XA : na
+        r_CD_XC = (validLegs and XC > 0) ? CD / XC : na
 
-    isGartley   = showGartley   and validLegs and inZone(r_AB_XA, 0.618, 0.618) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 0.786, 0.786)
-    isBat       = showBat       and validLegs and inZone(r_AB_XA, 0.382, 0.500) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 0.886, 0.886)
-    isButterfly = showButterfly and validLegs and inZone(r_AB_XA, 0.786, 0.786) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.270, 1.618)
-    isCrab      = showCrab      and validLegs and inZone(r_AB_XA, 0.382, 0.618) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.618, 1.618)
-    isDeepCrab  = showDeepCrab  and validLegs and inZone(r_AB_XA, 0.886, 0.886) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.618, 1.618)
-    isShark     = showShark     and validLegs and inZone(r_AB_XA, 0.446, 0.618) and inZone(r_BC_AB, 1.130, 1.618) and inZone(r_AD_XA, 0.886, 1.130)
-    isCypher    = showCypher    and validLegs and inZone(r_AB_XA, 0.382, 0.618) and inZone(r_XC_XA, 1.130, 1.414) and inZone(r_CD_XC, 0.786, 0.786)
-    isABCD      = showABCD      and validLegs and inZone(r_BC_AB, 0.618, 0.786) and inZone(r_CD_BC, 1.272, 1.618)
+        volDeclining = volume <= volMA
+        volOK = not useVolDecline or volDeclining
 
-    patternName = ""
-    keyRatioTxt = ""
-    if isGartley
-        patternName := "Gartley"
-        keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
-    else if isBat
-        patternName := "Bat"
-        keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
-    else if isButterfly
-        patternName := "Butterfly"
-        keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
-    else if isCrab
-        patternName := "Crab"
-        keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
-    else if isDeepCrab
-        patternName := "Deep Crab"
-        keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
-    else if isShark
-        patternName := "Shark"
-        keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
-    else if isCypher
-        patternName := "Cypher"
-        keyRatioTxt := "XC/XA " + fmtPct(r_XC_XA) + "  D/XC " + fmtPct(r_CD_XC)
-    else if isABCD
-        patternName := "AB=CD"
-        keyRatioTxt := "BC/AB " + fmtPct(r_BC_AB) + "  CD/BC " + fmtPct(r_CD_BC)
+        isGartley   = showGartley   and validLegs and inZone(r_AB_XA, 0.618, 0.618) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 0.786, 0.786)
+        isBat       = showBat       and validLegs and inZone(r_AB_XA, 0.382, 0.500) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 0.886, 0.886)
+        isButterfly = showButterfly and validLegs and inZone(r_AB_XA, 0.786, 0.786) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.270, 1.618)
+        isCrab      = showCrab      and validLegs and inZone(r_AB_XA, 0.382, 0.618) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.618, 1.618)
+        isDeepCrab  = showDeepCrab  and validLegs and inZone(r_AB_XA, 0.886, 0.886) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.618, 1.618)
+        isShark     = showShark     and validLegs and inZone(r_AB_XA, 0.446, 0.618) and inZone(r_BC_AB, 1.130, 1.618) and inZone(r_AD_XA, 0.886, 1.130)
+        isCypher    = showCypher    and validLegs and inZone(r_AB_XA, 0.382, 0.618) and inZone(r_XC_XA, 1.130, 1.414) and inZone(r_CD_XC, 0.786, 0.786)
+        isABCD      = showABCD      and validLegs and inZone(r_BC_AB, 0.618, 0.786) and inZone(r_CD_BC, 1.272, 1.618)
 
-    if patternName != "" and volOK
-        col = bullish ? bullColor : bearColor
-        dirTxt = bullish ? "Bullish" : "Bearish"
-        displayName = showTurkish ? turkishName(patternName) : patternName
+        patternName = ""
+        keyRatioTxt = ""
+        if isGartley
+            patternName := "Gartley"
+            keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
+        else if isBat
+            patternName := "Bat"
+            keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
+        else if isButterfly
+            patternName := "Butterfly"
+            keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
+        else if isCrab
+            patternName := "Crab"
+            keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
+        else if isDeepCrab
+            patternName := "Deep Crab"
+            keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
+        else if isShark
+            patternName := "Shark"
+            keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  D/XA " + fmtPct(r_AD_XA)
+        else if isCypher
+            patternName := "Cypher"
+            keyRatioTxt := "XC/XA " + fmtPct(r_XC_XA) + "  D/XC " + fmtPct(r_CD_XC)
+        else if isABCD
+            patternName := "AB=CD"
+            keyRatioTxt := "BC/AB " + fmtPct(r_BC_AB) + "  CD/BC " + fmtPct(r_CD_BC)
 
-        // ---- RSI divergence: compare the two same-direction swing points B and D ----
-        bullDiv = bullish and dPrice < bPrice and dRSI > bRSI
-        bearDiv = (not bullish) and dPrice > bPrice and dRSI < bRSI
-        hasDivergence = useRSIDivergence and (bullDiv or bearDiv)
+        if patternName != "" and volOK
+            // ---- confirmation + confidence ----
+            bullDiv = bullish and dPrice < bPrice and dRSI > bRSI
+            bearDiv = (not bullish) and dPrice > bPrice and dRSI < bRSI
+            hasDivergence = useRSIDivergence and (bullDiv or bearDiv)
+            trendAligned = bullish ? close > emaTrend : close < emaTrend
 
-        // ---- risk engine: invalidation stop, Fibonacci take-profits off CD, R:R, size ----
-        slPrice  = bullish ? xPrice - XA * invalidPct / 100 : xPrice + XA * invalidPct / 100
-        riskDist = math.abs(dPrice - slPrice)
-        tp1      = bullish ? dPrice + CD * 0.382 : dPrice - CD * 0.382
-        tp2      = bullish ? dPrice + CD * 0.618 : dPrice - CD * 0.618
-        rewardDist = math.abs(tp1 - dPrice)
-        rr       = riskDist > 0 ? rewardDist / riskDist : na
-        riskAmt  = accountSize * riskPercent / 100
-        posSize  = (riskDist > 0 and accountSize > 0) ? riskAmt / riskDist : na
+            confidence = baseConfidence(patternName)
+            confidence := confidence + (hasDivergence ? 10.0 : 0.0)
+            confidence := confidence + (useVolDecline and volDeclining ? 10.0 : 0.0)
+            confidence := confidence + (trendAligned ? 10.0 : 0.0)
+            confidence := math.min(100.0, confidence)
 
-        // ---- draw the five legs ----
-        line.new(xBar, xPrice, aBar, aPrice, color = col, width = lineWidth)
-        line.new(aBar, aPrice, bBar, bPrice, color = col, width = lineWidth)
-        line.new(bBar, bPrice, cBar, cPrice, color = col, width = lineWidth)
-        line.new(cBar, cPrice, dBar, dPrice, color = col, width = lineWidth)
-        line.new(xBar, xPrice, dBar, dPrice, color = color.new(col, 70), width = 1, style = line.style_dotted)
+            qualifies = (not useConfidence) or (not onlyStrong) or (confidence >= minConfidence)
 
-        // ---- point markers ----
-        // X, B, D always share the same swing direction; A, C share the opposite one.
-        pointStyle = bullish ? label.style_label_up   : label.style_label_down
-        swingStyle = bullish ? label.style_label_down : label.style_label_up
-        label.new(xBar, xPrice, "X", color = color.new(color.gray, 0), style = pointStyle, textcolor = color.white, size = size.small)
-        label.new(aBar, aPrice, "A", color = color.new(color.gray, 0), style = swingStyle, textcolor = color.white, size = size.small)
-        label.new(bBar, bPrice, "B", color = color.new(color.gray, 0), style = pointStyle, textcolor = color.white, size = size.small)
-        label.new(cBar, cPrice, "C", color = color.new(color.gray, 0), style = swingStyle, textcolor = color.white, size = size.small)
+            if qualifies
+                col = bullish ? bullColor : bearColor
+                dirTxt = bullish ? "Bullish" : "Bearish"
+                displayName = showTurkish ? turkishName(patternName) : patternName
+                tagName = "[" + tag + "] " + displayName
 
-        divTxt = useRSIDivergence ? ("\nRSI Div: " + (hasDivergence ? "Yes ✓" : "No")) : ""
-        dLabelTxt = displayName + "\n" + dirTxt + (showRatios ? "\n" + keyRatioTxt : "") + divTxt
-        label.new(dBar, dPrice, dLabelTxt, color = col, style = pointStyle, textcolor = color.white, size = size.normal)
+                // ---- risk engine: invalidation stop, Fibonacci TPs off CD, R:R, size ----
+                slPrice  = bullish ? xPrice - XA * invalidPct / 100 : xPrice + XA * invalidPct / 100
+                riskDist = math.abs(dPrice - slPrice)
+                tp1      = bullish ? dPrice + CD * 0.382 : dPrice - CD * 0.382
+                tp2      = bullish ? dPrice + CD * 0.618 : dPrice - CD * 0.618
+                rewardDist = math.abs(tp1 - dPrice)
+                rr       = riskDist > 0 ? rewardDist / riskDist : na
+                riskAmt  = accountSize * riskPercent / 100
+                posSize  = (riskDist > 0 and accountSize > 0) ? riskAmt / riskDist : na
 
-        // ---- Potential Reversal Zone box around D ----
-        if showPRZ
-            przHeight      = XA * 0.03
-            przLeftOffset  = int(math.max(2, math.round((dBar - cBar) * 0.15)))
-            przRightOffset = int(math.max(6, math.round((dBar - cBar) * 0.6)))
-            przLeft  = dBar - przLeftOffset
-            przRight = dBar + przRightOffset
-            box.new(przLeft, dPrice + przHeight, przRight, dPrice - przHeight, border_color = col, bgcolor = color.new(col, 85), border_width = 1)
+                // ---- draw the five legs ----
+                lnXA = line.new(xBar, xPrice, aBar, aPrice, color = col, width = lineWidth)
+                line.new(aBar, aPrice, bBar, bPrice, color = col, width = lineWidth)
+                lnBC = line.new(bBar, bPrice, cBar, cPrice, color = col, width = lineWidth)
+                line.new(cBar, cPrice, dBar, dPrice, color = col, width = lineWidth)
+                line.new(xBar, xPrice, dBar, dPrice, color = color.new(col, 70), width = 1, style = line.style_dotted)
 
-        // ---- Stop-loss / take-profit projection lines ----
-        if showSLTP
-            slRight = dBar + int(math.max(10, math.round((dBar - cBar) * 0.8)))
-            line.new(dBar, slPrice, slRight, slPrice, color = color.new(color.red, 20), width = 1, style = line.style_dashed)
-            label.new(slRight, slPrice, "SL " + fmtPrice(slPrice), color = color.new(color.red, 20), style = label.style_label_left, textcolor = color.white, size = size.tiny)
-            line.new(dBar, tp1, slRight, tp1, color = color.new(color.lime, 20), width = 1, style = line.style_dashed)
-            label.new(slRight, tp1, "TP1 " + fmtPrice(tp1), color = color.new(color.lime, 20), style = label.style_label_left, textcolor = color.black, size = size.tiny)
-            line.new(dBar, tp2, slRight, tp2, color = color.new(color.green, 20), width = 1, style = line.style_dashed)
-            label.new(slRight, tp2, "TP2 " + fmtPrice(tp2), color = color.new(color.green, 20), style = label.style_label_left, textcolor = color.white, size = size.tiny)
+                // ---- classic shaded "bowtie" style: XB/BD/AC + fills ----
+                if classicStyle
+                    lnXB = line.new(xBar, xPrice, bBar, bPrice, color = color.new(col, 55), width = 1, style = line.style_dotted)
+                    lnBD = line.new(bBar, bPrice, dBar, dPrice, color = color.new(col, 55), width = 1, style = line.style_dotted)
+                    line.new(aBar, aPrice, cBar, cPrice, color = color.new(col, 55), width = 1, style = line.style_dotted)
+                    linefill.new(lnXA, lnXB, color = color.new(col, 88))
+                    linefill.new(lnBC, lnBD, color = color.new(col, 88))
 
-        // ---- state for info table ----
-        lastPatternName := displayName
-        lastPatternDir  := dirTxt
-        lastPatternBar  := bar_index
-        ratioAB_XA_last := r_AB_XA
-        ratioBC_AB_last := r_BC_AB
-        ratioAD_XA_last := r_AD_XA
-        lastDivergence  := hasDivergence
-        lastSL          := slPrice
-        lastTP1         := tp1
-        lastTP2         := tp2
-        lastRR          := rr
-        lastPosSize     := posSize
+                // ---- point markers ----
+                // X, B, D always share the same swing direction; A, C share the opposite one.
+                pointStyle = bullish ? label.style_label_up   : label.style_label_down
+                swingStyle = bullish ? label.style_label_down : label.style_label_up
+                label.new(xBar, xPrice, "X", color = color.new(color.gray, 0), style = pointStyle, textcolor = color.white, size = size.small)
+                label.new(aBar, aPrice, "A", color = color.new(color.gray, 0), style = swingStyle, textcolor = color.white, size = size.small)
+                label.new(bBar, bPrice, "B", color = color.new(color.gray, 0), style = pointStyle, textcolor = color.white, size = size.small)
+                label.new(cBar, cPrice, "C", color = color.new(color.gray, 0), style = swingStyle, textcolor = color.white, size = size.small)
 
-        // ---- alert ----
-        if alertOnComplete
-            rrTxt = na(rr) ? "n/a" : str.tostring(rr, "#.##")
-            alert(displayName + " " + dirTxt + " harmonic pattern completed at D on " + syminfo.ticker + " (" + timeframe.period + ") | SL " + fmtPrice(slPrice) + " | TP1 " + fmtPrice(tp1) + " | R:R " + rrTxt, alert.freq_once_per_bar_close)
+                divTxt  = useRSIDivergence ? ("\nRSI Div: " + (hasDivergence ? "Var ✓" : "Yok")) : ""
+                confTxt = useConfidence ? ("\nGüven: " + str.tostring(confidence, "#") + "%") : ""
+                dLabelTxt = tagName + "\n" + dirTxt + (showRatios ? "\n" + keyRatioTxt : "") + divTxt + confTxt
+                label.new(dBar, dPrice, dLabelTxt, color = col, style = pointStyle, textcolor = color.white, size = size.normal)
+
+                // ---- Potential Reversal Zone box around D ----
+                if showPRZ
+                    przHeight      = XA * 0.03
+                    przLeftOffset  = int(math.max(2, math.round((dBar - cBar) * 0.15)))
+                    przRightOffset = int(math.max(6, math.round((dBar - cBar) * 0.6)))
+                    przLeft  = dBar - przLeftOffset
+                    przRight = dBar + przRightOffset
+                    box.new(przLeft, dPrice + przHeight, przRight, dPrice - przHeight, border_color = col, bgcolor = color.new(col, 85), border_width = 1)
+
+                // ---- Stop-loss / take-profit projection lines ----
+                if showSLTP
+                    slRight = dBar + int(math.max(10, math.round((dBar - cBar) * 0.8)))
+                    line.new(dBar, slPrice, slRight, slPrice, color = color.new(color.red, 20), width = 1, style = line.style_dashed)
+                    label.new(slRight, slPrice, "SL " + fmtPrice(slPrice), color = color.new(color.red, 20), style = label.style_label_left, textcolor = color.white, size = size.tiny)
+                    line.new(dBar, tp1, slRight, tp1, color = color.new(color.lime, 20), width = 1, style = line.style_dashed)
+                    label.new(slRight, tp1, "TP1 " + fmtPrice(tp1), color = color.new(color.lime, 20), style = label.style_label_left, textcolor = color.black, size = size.tiny)
+                    line.new(dBar, tp2, slRight, tp2, color = color.new(color.green, 20), width = 1, style = line.style_dashed)
+                    label.new(slRight, tp2, "TP2 " + fmtPrice(tp2), color = color.new(color.green, 20), style = label.style_label_left, textcolor = color.white, size = size.tiny)
+
+                // ---- alert ----
+                if alertOnComplete
+                    rrTxt = na(rr) ? "n/a" : str.tostring(rr, "#.##")
+                    alert(tagName + " " + dirTxt + " harmonik formasyon D noktasında tamamlandı — " + syminfo.ticker + " (" + timeframe.period + ") | SL " + fmtPrice(slPrice) + " | TP1 " + fmtPrice(tp1) + " | R:R " + rrTxt, alert.freq_once_per_bar_close)
+
+                found    := true
+                outName  := tagName
+                outDir   := dirTxt
+                outRatio := keyRatioTxt
+                outDiv   := hasDivergence
+                outSL    := slPrice
+                outTP1   := tp1
+                outTP2   := tp2
+                outRR    := rr
+                outPos   := posSize
+                outConf  := confidence
+
+    [found, outName, outDir, outRatio, outDiv, outSL, outTP1, outTP2, outRR, outPos, outConf]
+
+[foundS, nameS, dirS, ratioS, divS, slS, tp1S, tp2S, rrS, posS, confS] = runScan(zzPriceS, zzBarS, zzDirS, zzRSIS, newPointS, "KV")
+[foundL, nameL, dirL, ratioL, divL, slL, tp1L, tp2L, rrL, posL, confL] = runScan(zzPriceL, zzBarL, zzDirL, zzRSIL, newPointL, "UV")
+
+// ----------------------------- LAST-SIGNAL STATE (per depth) -----------------
+var string lastNameS = "—"
+var string lastDirS  = "—"
+var string lastRatioS = "—"
+var bool   lastDivS  = false
+var float  lastSLS   = na
+var float  lastTP1S  = na
+var float  lastTP2S  = na
+var float  lastRRS   = na
+var float  lastPosS  = na
+var float  lastConfS = na
+var int    lastBarS  = na
+
+var string lastNameL = "—"
+var string lastDirL  = "—"
+var string lastRatioL = "—"
+var bool   lastDivL  = false
+var float  lastSLL   = na
+var float  lastTP1L  = na
+var float  lastTP2L  = na
+var float  lastRRL   = na
+var float  lastPosL  = na
+var float  lastConfL = na
+var int    lastBarL  = na
+
+if foundS
+    lastNameS := nameS
+    lastDirS  := dirS
+    lastRatioS := ratioS
+    lastDivS  := divS
+    lastSLS   := slS
+    lastTP1S  := tp1S
+    lastTP2S  := tp2S
+    lastRRS   := rrS
+    lastPosS  := posS
+    lastConfS := confS
+    lastBarS  := bar_index
+
+if foundL
+    lastNameL := nameL
+    lastDirL  := dirL
+    lastRatioL := ratioL
+    lastDivL  := divL
+    lastSLL   := slL
+    lastTP1L  := tp1L
+    lastTP2L  := tp2L
+    lastRRL   := rrL
+    lastPosL  := posL
+    lastConfL := confL
+    lastBarL  := bar_index
 
 // ----------------------------- ALERT CONDITIONS -------------------------------
-alertcondition(lastPatternBar == bar_index, title = "Harmonic Pattern Completed", message = "A harmonic XABCD pattern completed at point D — check chart for direction, pattern name, stop-loss and targets.")
+alertcondition(lastBarS == bar_index or lastBarL == bar_index, title = "Harmonik Formasyon Tamamlandı", message = "D noktasında bir harmonik XABCD formasyonu tamamlandı — yön, formasyon adı, stop-loss ve hedefler için grafiği kontrol edin.")
 
 // ----------------------------- INFO TABLE --------------------------------------
-tfSeconds  = timeframe.in_seconds()
-tfTooLow   = tfSeconds > 0 and tfSeconds < 4 * 3600
-rrOK       = not na(lastRR) and lastRR >= minRR
+tfSeconds = timeframe.in_seconds()
+tfTooLow  = tfSeconds > 0 and tfSeconds < 4 * 3600
+
+fillRows(t, r0, found, nm, dr, rt, dv, sl, tp1, tp2, rr, pos, cf) =>
+    table.cell(t, 0, r0, found ? nm : "—", text_color = color.white, bgcolor = color.new(color.gray, 40))
+    table.cell(t, 1, r0, found ? dr : "—", text_color = found and dr == "Bullish" ? bullColor : found and dr == "Bearish" ? bearColor : color.white, bgcolor = color.new(color.gray, 40))
+    table.cell(t, 0, r0 + 1, "Oranlar", text_color = color.white)
+    table.cell(t, 1, r0 + 1, found ? rt : "—", text_color = color.white)
+    table.cell(t, 0, r0 + 2, "Güven Skoru", text_color = color.white)
+    table.cell(t, 1, r0 + 2, (found and not na(cf)) ? str.tostring(cf, "#") + "%" : "—", text_color = (found and not na(cf) and cf >= minConfidence) ? color.lime : color.orange)
+    table.cell(t, 0, r0 + 3, "RSI Diverjansı", text_color = color.white)
+    table.cell(t, 1, r0 + 3, found ? (dv ? "Var ✓" : "Yok") : "—", text_color = found and dv ? color.lime : color.white)
+    table.cell(t, 0, r0 + 4, "SL / TP1 / TP2", text_color = color.white)
+    table.cell(t, 1, r0 + 4, found ? (fmtPrice(sl) + " / " + fmtPrice(tp1) + " / " + fmtPrice(tp2)) : "—", text_color = color.white)
+    table.cell(t, 0, r0 + 5, "R:R / Pozisyon", text_color = color.white)
+    table.cell(t, 1, r0 + 5, found ? ((na(rr) ? "—" : str.tostring(rr, "#.##")) + " / " + (na(pos) ? "—" : str.tostring(pos, "#.####"))) : "—", text_color = (found and not na(rr) and rr >= minRR) ? color.lime : color.orange)
 
 if showTable
-    var table infoTable = table.new(position.top_right, 2, 9, bgcolor = color.new(color.black, 70), border_width = 1, border_color = color.gray)
+    var table infoTable = table.new(position.top_right, 2, 15, bgcolor = color.new(color.black, 70), border_width = 1, border_color = color.gray)
     if barstate.islast
-        table.cell(infoTable, 0, 0, "Last Pattern", text_color = color.white, bgcolor = color.new(color.gray, 40))
-        table.cell(infoTable, 1, 0, lastPatternName, text_color = color.white, bgcolor = color.new(color.gray, 40))
-        table.cell(infoTable, 0, 1, "Direction", text_color = color.white)
-        table.cell(infoTable, 1, 1, lastPatternDir, text_color = lastPatternDir == "Bullish" ? bullColor : lastPatternDir == "Bearish" ? bearColor : color.white)
-        table.cell(infoTable, 0, 2, "AB/XA · BC/AB", text_color = color.white)
-        table.cell(infoTable, 1, 2, (na(ratioAB_XA_last) ? "—" : fmtPct(ratioAB_XA_last)) + " · " + (na(ratioBC_AB_last) ? "—" : fmtPct(ratioBC_AB_last)), text_color = color.white)
-        table.cell(infoTable, 0, 3, "AD/XA", text_color = color.white)
-        table.cell(infoTable, 1, 3, na(ratioAD_XA_last) ? "—" : fmtPct(ratioAD_XA_last), text_color = color.white)
-        table.cell(infoTable, 0, 4, "RSI Divergence", text_color = color.white)
-        table.cell(infoTable, 1, 4, lastDivergence ? "Yes ✓" : "No", text_color = lastDivergence ? color.lime : color.white)
-        table.cell(infoTable, 0, 5, "Stop-Loss", text_color = color.white)
-        table.cell(infoTable, 1, 5, na(lastSL) ? "—" : fmtPrice(lastSL), text_color = color.white)
-        table.cell(infoTable, 0, 6, "TP1 · TP2", text_color = color.white)
-        table.cell(infoTable, 1, 6, (na(lastTP1) ? "—" : fmtPrice(lastTP1)) + " · " + (na(lastTP2) ? "—" : fmtPrice(lastTP2)), text_color = color.white)
-        table.cell(infoTable, 0, 7, "R:R (min " + str.tostring(minRR, "#.#") + ")", text_color = color.white)
-        table.cell(infoTable, 1, 7, na(lastRR) ? "—" : str.tostring(lastRR, "#.##"), text_color = rrOK ? color.lime : color.orange)
-        table.cell(infoTable, 0, 8, "Position Size" + (showTFWarning and tfTooLow ? " · ⚠ TF<4H" : ""), text_color = color.white)
-        table.cell(infoTable, 1, 8, na(lastPosSize) ? "—" : str.tostring(lastPosSize, "#.####"), text_color = color.white)
+        table.cell(infoTable, 0, 0, "Zaman Dilimi", text_color = color.white, bgcolor = color.new(color.gray, 20))
+        table.cell(infoTable, 1, 0, (showTFWarning and tfTooLow ? "⚠ <4H " : "") + timeframe.period, text_color = (showTFWarning and tfTooLow) ? color.orange : color.white, bgcolor = color.new(color.gray, 20))
+        table.cell(infoTable, 0, 1, "Kısa Vade (" + str.tostring(pivotLenShort) + ")", text_color = color.white, bgcolor = color.new(color.gray, 55))
+        table.cell(infoTable, 1, 1, "", bgcolor = color.new(color.gray, 55))
+        fillRows(infoTable, 2, true, lastNameS, lastDirS, lastRatioS, lastDivS, lastSLS, lastTP1S, lastTP2S, lastRRS, lastPosS, lastConfS)
+        table.cell(infoTable, 0, 8, "Uzun Vade (" + str.tostring(pivotLenLong) + ")" + (scanLongTerm ? "" : " · Kapalı"), text_color = color.white, bgcolor = color.new(color.gray, 55))
+        table.cell(infoTable, 1, 8, "", bgcolor = color.new(color.gray, 55))
+        fillRows(infoTable, 9, scanLongTerm, lastNameL, lastDirL, lastRatioL, lastDivL, lastSLL, lastTP1L, lastTP2L, lastRRL, lastPosL, lastConfL)
