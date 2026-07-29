@@ -47,7 +47,10 @@ showCrab      = input.bool(true, "Crab (Karınca)", group = grpPatterns)
 showDeepCrab  = input.bool(true, "Deep Crab",  group = grpPatterns)
 showShark     = input.bool(true, "Shark (Şakal)",  group = grpPatterns)
 showCypher    = input.bool(true, "Cypher",     group = grpPatterns)
-showABCD      = input.bool(true, "AB=CD",      group = grpPatterns)
+showFiveZero  = input.bool(true, "Five-O (5-0)", group = grpPatterns)
+showThreeDrives = input.bool(true, "3 Drives (6 nokta: Y-X-A-B-C-D)", group = grpPatterns)
+showABCD      = input.bool(true, "ABCD (geri çekilme/uzantı)", group = grpPatterns)
+showABCDSym   = input.bool(true, "AB=CD (zaman + fiyat simetrisi)", group = grpPatterns)
 
 grpConf = "Konfluans / Güven Skoru"
 useConfidence = input.bool(true, "Güven Skorunu Hesapla (0-100)", group = grpConf, tooltip = "Formasyon tipinin taban güvenilirliğini; RSI diverjansı, azalan hacim ve trend hizalanmasıyla ağırlıklandırır.")
@@ -165,6 +168,8 @@ turkishName(name) =>
         result := "Derin Karınca (Deep Crab)"
     else if name == "Shark"
         result := "Şakal (Shark)"
+    else if name == "3 Drives"
+        result := "Üç Sürüş (3 Drives)"
     result
 
 baseConfidence(name) =>
@@ -183,8 +188,14 @@ baseConfidence(name) =>
         result := 77.0
     else if name == "Cypher"
         result := 80.0
-    else if name == "AB=CD"
+    else if name == "Five-O"
+        result := 74.0
+    else if name == "3 Drives"
+        result := 68.0
+    else if name == "ABCD"
         result := 55.0
+    else if name == "AB=CD"
+        result := 58.0
     result
 
 // ----------------------------- SCAN + DRAW ENGINE (called once per depth) ----
@@ -237,18 +248,33 @@ runScan(zzP, zzB, zzD, zzR, newPoint, tag) =>
         r_AD_XA = validLegs ? AD / XA : na
         r_XC_XA = validLegs ? XC / XA : na
         r_CD_XC = (validLegs and XC > 0) ? CD / XC : na
+        r_CD_AB = validLegs ? CD / AB : na
+
+        // 6th point (Y), only available once the zig-zag has stored enough history — needed for 3 Drives
+        hasY    = array.size(zzD) >= 6
+        yPrice  = hasY ? array.get(zzP, n - 6) : float(na)
+        YX      = hasY ? math.abs(xPrice - yPrice) : float(na)
+        r_XA_YX = (hasY and YX > 0) ? XA / YX : na
+
+        // A-B / C-D time symmetry (bars), for the classical AB=CD (equal length + equal duration) check
+        abTimeBars = math.abs(aBar - bBar)
+        cdTimeBars = math.abs(cBar - dBar)
+        r_CDt_ABt  = abTimeBars > 0 ? cdTimeBars / abTimeBars : na
 
         volDeclining = volume <= volMA
         volOK = not useVolDecline or volDeclining
 
-        isGartley   = showGartley   and validLegs and inZone(r_AB_XA, 0.618, 0.618) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 0.786, 0.786)
-        isBat       = showBat       and validLegs and inZone(r_AB_XA, 0.382, 0.500) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 0.886, 0.886)
-        isButterfly = showButterfly and validLegs and inZone(r_AB_XA, 0.786, 0.786) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.270, 1.618)
-        isCrab      = showCrab      and validLegs and inZone(r_AB_XA, 0.382, 0.618) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.618, 1.618)
-        isDeepCrab  = showDeepCrab  and validLegs and inZone(r_AB_XA, 0.886, 0.886) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.618, 1.618)
-        isShark     = showShark     and validLegs and inZone(r_AB_XA, 0.446, 0.618) and inZone(r_BC_AB, 1.130, 1.618) and inZone(r_AD_XA, 0.886, 1.130)
-        isCypher    = showCypher    and validLegs and inZone(r_AB_XA, 0.382, 0.618) and inZone(r_XC_XA, 1.130, 1.414) and inZone(r_CD_XC, 0.786, 0.786)
-        isABCD      = showABCD      and validLegs and inZone(r_BC_AB, 0.618, 0.786) and inZone(r_CD_BC, 1.272, 1.618)
+        isGartley     = showGartley     and validLegs and inZone(r_AB_XA, 0.618, 0.618) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 0.786, 0.786)
+        isBat         = showBat         and validLegs and inZone(r_AB_XA, 0.382, 0.500) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 0.886, 0.886)
+        isButterfly   = showButterfly   and validLegs and inZone(r_AB_XA, 0.786, 0.786) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.270, 1.618)
+        isCrab        = showCrab        and validLegs and inZone(r_AB_XA, 0.382, 0.618) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.618, 1.618)
+        isDeepCrab    = showDeepCrab     and validLegs and inZone(r_AB_XA, 0.886, 0.886) and inZone(r_BC_AB, 0.382, 0.886) and inZone(r_AD_XA, 1.618, 1.618)
+        isShark       = showShark        and validLegs and inZone(r_AB_XA, 0.446, 0.618) and inZone(r_BC_AB, 1.130, 1.618) and inZone(r_AD_XA, 0.886, 1.130)
+        isCypher      = showCypher       and validLegs and inZone(r_AB_XA, 0.382, 0.618) and inZone(r_XC_XA, 1.130, 1.414) and inZone(r_CD_XC, 0.786, 0.786)
+        isFiveZero    = showFiveZero     and validLegs and inZone(r_AB_XA, 1.130, 1.618) and inZone(r_BC_AB, 1.618, 2.240) and inZone(r_CD_BC, 0.500, 0.500)
+        isThreeDrives = showThreeDrives  and validLegs and hasY and not na(r_XA_YX) and inZone(r_XA_YX, 0.618, 0.618) and inZone(r_AB_XA, 1.270, 1.618) and inZone(r_BC_AB, 0.618, 0.618) and inZone(r_CD_BC, 1.270, 1.618)
+        isABCD        = showABCD        and validLegs and inZone(r_BC_AB, 0.618, 0.786) and inZone(r_CD_BC, 1.272, 1.618)
+        isABCDSym     = showABCDSym     and validLegs and not na(r_CDt_ABt) and inZone(r_CD_AB, 1.0, 1.0) and inZone(r_CDt_ABt, 1.0, 1.0)
 
         patternName = ""
         keyRatioTxt = ""
@@ -273,8 +299,17 @@ runScan(zzP, zzB, zzD, zzR, newPoint, tag) =>
         else if isCypher
             patternName := "Cypher"
             keyRatioTxt := "XC/XA " + fmtPct(r_XC_XA) + "  D/XC " + fmtPct(r_CD_XC)
-        else if isABCD
+        else if isThreeDrives
+            patternName := "3 Drives"
+            keyRatioTxt := "YX/XA " + fmtPct(r_XA_YX) + "  AB/XA " + fmtPct(r_AB_XA)
+        else if isFiveZero
+            patternName := "Five-O"
+            keyRatioTxt := "AB/XA " + fmtPct(r_AB_XA) + "  BC/AB " + fmtPct(r_BC_AB)
+        else if isABCDSym
             patternName := "AB=CD"
+            keyRatioTxt := "CD/AB " + fmtPct(r_CD_AB) + "  Zaman " + fmtPct(r_CDt_ABt)
+        else if isABCD
+            patternName := "ABCD"
             keyRatioTxt := "BC/AB " + fmtPct(r_BC_AB) + "  CD/BC " + fmtPct(r_CD_BC)
 
         if patternName != "" and volOK

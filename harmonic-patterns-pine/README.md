@@ -89,21 +89,33 @@ gerektiğini vurgular. Bu somutlaştırmak için:
 
 | Formasyon   | BC/AB        | CD/BC        |
 |-------------|--------------|--------------|
-| AB=CD       | 0.618–0.786  | 1.272–1.618  |
+| ABCD (geri çekilme/uzantı) | 0.618–0.786 | 1.272–1.618 |
+| Five-O      | AB/XA 1.130–1.618 | BC/AB 1.618–2.240 · CD/BC 0.500 |
+
+| Formasyon   | YX/XA        | AB/XA        | BC/AB   | CD/BC       |
+|-------------|--------------|--------------|---------|-------------|
+| 3 Drives (6 nokta: Y-X-A-B-C-D) | 0.618 | 1.270–1.618 | 0.618 | 1.270–1.618 |
+
+| Formasyon   | CD/AB (uzunluk) | CD/AB süre (bar oranı) |
+|-------------|-----------------|-------------------------|
+| AB=CD (zaman + fiyat simetrisi) | 1.0 | 1.0 |
 
 Tüm oranlara, **Ratio Tolerance (%)** girdisiyle her iki yönde de esneme
 payı (varsayılan %6) uygulanır — gerçek piyasa dalgalanmaları Fibonacci
 seviyelerine nadiren tam isabet ettiğinden.
 
-> **Five-O (5-0) deseni hakkında not**: Rapor, Carney'nin keşfettiği diğer
-> desenler arasında Bat, Karınca (Crab), Şakal (Shark) ve **5-0**'ı sayar.
-> İlk üçü yukarıdaki tabloda uygulanmıştır. 5-0 deseni, klasik XABCD
-> yapısından farklı olarak ek bir "0" referans noktası ve D'nin BC
-> bacağının tam %50'si olarak tanımlandığı ayrı bir geometriye sahiptir;
-> kamuya açık kaynaklarda bu desenin tam oran seti tutarsız şekilde
-> aktarıldığından (kaynaklar arasında çelişkili tanımlar mevcuttur),
-> yanlış-pozitif üretme riskini almamak için bu sürüme **dahil
-> edilmemiştir**. Güvenilir bir kaynak/örnek sağlanırsa eklenebilir.
+> **Five-O (5-0) ve 3 Drives güncellemesi**: Önceki sürümde 5-0, kamuya
+> açık kaynaklardaki tutarsız tanımlar nedeniyle dahil edilmemişti.
+> Kullanıcının paylaştığı, HeWhoMustNotBeNamed imzalı ve TradingView'da
+> yaygın kullanılan **"Multi ZigZag Harmonic Patterns"** script'i somut,
+> tek kaynaklı bir oran seti sağladı (AB/XA 1.130–1.618, BC/AB
+> 1.618–2.240, CD/BC tam 0.500 — ek bir "0" referans noktasına ihtiyaç
+> duymayan, standart XABCD bacaklarıyla çalışan pratik bir tanım).
+> Aynı script'ten, 6 noktalı **3 Drives** deseni ve Gartley'nin orijinal
+> "A-B ve C-D hem uzunlukça eşit hem de sürede simetrik olmalı" tanımına
+> tam uyan gerçek **AB=CD (zaman + fiyat simetrisi)** kontrolü de
+> eklendi — bu, önceki sürümdeki "ABCD" (geri çekilme/uzantı tabanlı)
+> kontrolünden farklı, ayrı bir formasyon olarak sunulur.
 
 ## Çoklu ölçek tarama (Kısa Vade / Uzun Vade)
 
@@ -191,9 +203,13 @@ derecelendirilmiş bir kalite skoru atanır:
 
 ## Referans script'lerden neler alındı, neler alınmadı
 
-Kullanıcı, geliştirmeye devam etmek için çalışan iki referans Pine
-script'i paylaştı (bir "konfluans skoru" motoru + 4 farklı zig-zag
-derinliğinde çalışan klasik bir XABCD tarayıcı). Değerlendirme sonucu:
+Kullanıcı, geliştirmeye devam etmek için çalışan üç referans Pine
+script'i paylaştı: bir "konfluans skoru" motoru, 4 farklı zig-zag
+derinliğinde çalışan bir XABCD tarayıcı, ve HeWhoMustNotBeNamed imzalı,
+TradingView'da yaygın kullanılan **"Multi ZigZag Harmonic Patterns"**
+(daha olgun/kapsamlı bir sürüm — Five-O, 3 Drives, gerçek AB=CD simetrisi,
+Double Top/Bottom ve kendi eşsiz düşük-gecikmeli zig-zag/onay mekanizmasını
+içeriyor). Değerlendirme sonucu:
 
 **Alınanlar:**
 - Birden fazla pivot derinliğinde eş zamanlı tarama fikri (bu sürümde 2
@@ -202,23 +218,42 @@ derinliğinde çalışan klasik bir XABCD tarayıcı). Değerlendirme sonucu:
   "bowtie" harmonik görünüm).
 - Formasyon kalitesini tek bir geçti/kaldı sonucu yerine derecelendirilmiş
   bir skorla ifade etme fikri (konfluans/güven skoru).
+- **Five-O (5-0)** için somut, tek kaynaklı bir oran seti (AB/XA
+  1.130–1.618, BC/AB 1.618–2.240, CD/BC tam 0.500 — ek "0" noktasına
+  ihtiyaç duymayan pratik tanım).
+- **3 Drives** (6 noktalı Y-X-A-B-C-D yapısı) — mevcut zig-zag dizisinden
+  7. bir nokta daha (Y) okunarak eklendi.
+- Gartley'nin orijinal "A-B ve C-D hem uzunlukça eşit hem de sürede
+  simetrik" tanımına uyan gerçek **AB=CD (zaman + fiyat simetrisi)**
+  kontrolü — önceki "ABCD" (geri çekilme/uzantı) kontrolünden ayrı bir
+  formasyon olarak eklendi.
 
 **Alınmayanlar (gerekçeli):**
-- Referans script'teki oran tabloları, sabit bir tolerans bandını (örn.
-  Gartley için 0.618 ± %5 → 0.588–0.648) **ayrıca** genel bir tolerans
-  çarpanıyla (±%18) genişletiyordu — bu çifte gevşetme, standart
-  Gartley/Carney oranlarından belirgin şekilde sapıyor (örn. Gartley'nin
-  D/XA'sını 0.786 yerine 0.786–0.886'ya kadar kabul ediyor) ve yanlış
-  pozitif oranını artırma riski taşıyor. Bu sürüm, tek bir kullanıcı
-  toleransı ile literatürdeki (Gartley 1935, Carney) orijinal dar oran
-  bantlarını korumayı tercih etti.
-- Referans script'in "konfluans" motorundaki Cypher tanımı (AB/XA, BC/AB,
-  CD/BC, XD/XA'yı standart-dışı hedeflerle kontrol ediyordu) standart
-  Cypher geometrisiyle (AB/XA, XC/XA, CD/XC) örtüşmüyordu; bu sürüm
-  standart tanımı korudu.
-- 5-0 (Five-O) deseni ve 4'lü zig-zag derinliği: karmaşıklık/hata riskini
-  kontrollü tutmak için kapsam dışında bırakıldı (5-0 için ayrıca bkz.
-  aşağıdaki not).
+- Referans script'lerdeki oran tabloları, sabit bir tolerans bandını
+  (örn. Gartley için 0.618 ± %5 → 0.588–0.648) **ayrıca** genel bir
+  tolerans çarpanıyla (±%10-18) genişletiyordu — bu çifte gevşetme,
+  standart Gartley/Carney oranlarından belirgin şekilde sapıyor (örn.
+  Gartley'nin D/XA'sını 0.786 yerine 0.786–0.886'ya kadar kabul ediyor)
+  ve yanlış pozitif oranını artırma riski taşıyor. Bu sürüm, tek bir
+  kullanıcı toleransı ile literatürdeki orijinal dar oran bantlarını
+  korumayı tercih etti.
+- "Multi ZigZag Harmonic Patterns"in kendi zig-zag motoru
+  (`ta.highestbars`/`ta.lowestbars` tabanlı, neredeyse gecikmesiz ama en
+  son nokta yön dönene kadar yerinde güncellenebilen bir teknik) ve buna
+  bağlı "bir onay barı bekle" (`waitForConfirmation`) mekanizması
+  alınmadı. Bu göstergenin kendi `ta.pivothigh`/`ta.pivotlow` tabanlı
+  motoru, bir pivot ancak iki yönden de (soldan ve sağdan) doğrulandıktan
+  sonra kesinleşecek şekilde tasarlandı — daha gecikmeli ama D noktası bir
+  kez çizildikten sonra asla değişmeyeceğinden daha basit ve öngörülebilir
+  bir garanti sunuyor. İki yaklaşım da geçerli; bu, bilinçli bir mimari
+  tercihtir.
+- **Double Top/Bottom**: harmonik/Fibonacci tabanlı değil, klasik bir
+  fiyat-eşitliği formasyonu olduğundan ve göstergenin zig-zag'i bu
+  deseni ayırt etmek için gereken "genişletilmiş yön" bilgisini
+  tutmadığından kapsam dışında bırakıldı — bu gösterge özellikle
+  harmonik/XABCD formasyonlara odaklanıyor.
+- 4'lü zig-zag derinliği: karmaşıklık/hata riskini kontrollü tutmak için
+  2 derinlikte (Kısa/Uzun Vade) tutuldu.
 
 ## Kısıtlamalar
 
@@ -233,6 +268,9 @@ derinliğinde çalışan klasik bir XABCD tarayıcı). Değerlendirme sonucu:
 - Güven skoru, literatürdeki genel formasyon güvenilirliği gözlemlerine
   dayanan sezgisel bir ağırlıklandırmadır; istatistiksel olarak geriye
   dönük test edilmiş bir olasılık değildir.
+- 3 Drives tespit edildiğinde, çizim yine de standart X-A-B-C-D
+  bacaklarını gösterir; 6. nokta (Y) sadece oran hesaplamasında kullanılır,
+  ayrıca çizilmez.
 - Bu gösterge bir sinyal/analiz aracıdır, yatırım tavsiyesi değildir.
   Rapor da vurguladığı gibi harmonik ticaret "sayısal bir oyundur" —
   yüksek başarımlı bir strateji bile işlemlerin bir kısmını kaybeder;
